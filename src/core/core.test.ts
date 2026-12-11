@@ -3,6 +3,7 @@ import { validerUtklippstavle } from './clipboardValidator';
 import { hash6, lagStatusVersjon } from './hash';
 import { parseEnighetOgUenighet, parseKjernen } from './kjernenParser';
 import { byggPrompt, trimStatusLogg } from './promptBuilder';
+import { lagRepoUrl, normaliserRepo } from './repoLenke';
 import { malStorrelse } from './sizeMeter';
 import type { Modus, Prosjekt, StatusMdData, StegTilstand, Tjeneste } from '../types';
 
@@ -10,7 +11,6 @@ const prosjekt: Prosjekt = {
   id: 'jarvis',
   navn: 'Jarvis',
   mappe: 'jarvis',
-  prosjektsti: 'C:\\kode\\jarvis',
 };
 
 const claude: Tjeneste = {
@@ -226,18 +226,18 @@ describe('promptBuilder og kuttforslag', () => {
     ];
 
     const res = byggPrompt({
-      prosjekt,
+      prosjekt: { ...prosjekt, repo: 'Sandvold/jarvis' },
       modus: kontrollModus,
       gjeldendeSteg: steg[0],
       alleSteg: steg,
       tjeneste: antigravity,
-      rolleMal: 'Sjekk {{prosjektsti}} for {{spørsmål}}',
+      rolleMal: 'Sjekk {{repo}} for {{spørsmål}}',
       sporsmal: 'Stemmer dette med koden?',
       statusMd,
       vedlegg: [{ id: '1', navn: 'app.ts', innhold: 'const hemmeligKode = 42;' }],
     });
 
-    expect(res.prompt).toContain('C:\\kode\\jarvis');
+    expect(res.prompt).toContain('https://github.com/Sandvold/jarvis');
     expect(res.prompt).not.toContain('const hemmeligKode = 42;');
   });
 
@@ -431,5 +431,59 @@ describe('Kjernen-parser velger siste treff', () => {
 
   it('faller tilbake på inline-treff når det ikke finnes overskrift', () => {
     expect(parseKjernen('Tekst\n\nKjernen: Kort svar.').kjernen).toBe('Kort svar.');
+  });
+});
+
+describe('repo-lenke per prosjekt', () => {
+  it('normaliserer eier/navn og github.com-adresser, og avviser alt annet', () => {
+    expect(normaliserRepo('Sandvold/jarvis')).toBe('Sandvold/jarvis');
+    expect(normaliserRepo('https://github.com/Sandvold/jarvis.git')).toBe('Sandvold/jarvis');
+    expect(normaliserRepo('https://github.com/Sandvold/jarvis/')).toBe('Sandvold/jarvis');
+    expect(normaliserRepo('javascript:alert(1)')).toBeNull();
+    expect(normaliserRepo('https://evil.example/Sandvold/jarvis')).toBeNull();
+    expect(normaliserRepo('')).toBeNull();
+    expect(normaliserRepo(undefined)).toBeNull();
+  });
+
+  it('lager lenke med gren og faller tilbake på main', () => {
+    expect(lagRepoUrl({ ...prosjekt, repo: 'Sandvold/jarvis' })).toBe('https://github.com/Sandvold/jarvis');
+    expect(lagRepoUrl({ ...prosjekt, repo: 'Sandvold/jarvis', repoGren: 'dev' })).toBe(
+      'https://github.com/Sandvold/jarvis/tree/dev',
+    );
+    expect(lagRepoUrl({ ...prosjekt, repo: 'Sandvold/jarvis', repoGren: 'a b;rm' })).toBe(
+      'https://github.com/Sandvold/jarvis',
+    );
+    expect(lagRepoUrl(prosjekt)).toBeUndefined();
+  });
+
+  it('legger repolinje i prompten, med rå-mal bare for webtjenester', () => {
+    const medRepo = { ...prosjekt, repo: 'Sandvold/jarvis' };
+    const steg1: StegTilstand = {
+      nummer: 1,
+      tjenesteId: 'claude',
+      rolle: 'svarer',
+      kjorer: 'forst',
+      utforelse: 'manuell',
+      status: 'ikke_startet',
+    };
+    const bygg = (tjeneste: Tjeneste) =>
+      byggPrompt({
+        prosjekt: medRepo,
+        modus: kontrollModus,
+        gjeldendeSteg: steg1,
+        alleSteg: [steg1],
+        tjeneste,
+        rolleMal: 'Mal {{spørsmål}}',
+        sporsmal: 'Hei',
+        statusMd,
+        vedlegg: [],
+      }).prompt;
+
+    expect(bygg(claude)).toContain(
+      '[Repo: https://github.com/Sandvold/jarvis (gren: main). Enkeltfiler: https://raw.githubusercontent.com/Sandvold/jarvis/main/<filsti>]',
+    );
+    const lokal = bygg(antigravity);
+    expect(lokal).toContain('[Repo: https://github.com/Sandvold/jarvis (gren: main). Hent eller oppdater repoet selv (git clone/pull) og les filene der. Ikke lim inn kode.]');
+    expect(lokal).not.toContain('raw.githubusercontent.com');
   });
 });

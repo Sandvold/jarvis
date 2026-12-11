@@ -1,3 +1,4 @@
+import { lagRepoLinjer, lagRepoUrl } from './repoLenke';
 import { malStorrelse } from './sizeMeter';
 import type {
   KuttForslag,
@@ -143,7 +144,7 @@ function settInnPlassholdere(
     sporsmal: string;
     status: string;
     tidligere: string;
-    prosjektsti: string;
+    repo: string;
   },
 ): string {
   let resultat = mal;
@@ -155,7 +156,7 @@ function settInnPlassholdere(
     .replace(/\{\{spørsmål\}\}/gi, verdier.sporsmal)
     .replace(/\{\{status\}\}/gi, verdier.status)
     .replace(/\{\{tidligere\}\}/gi, verdier.tidligere)
-    .replace(/\{\{prosjektsti\}\}/gi, verdier.prosjektsti);
+    .replace(/\{\{(?:repo|prosjektsti)\}\}/gi, verdier.repo);
 
   const ekstra: string[] = [];
   if (!harSporsmal && verdier.sporsmal) {
@@ -228,10 +229,7 @@ function byggPromptTekst(
     ? trimStatusLogg(statusMd.innhold)
     : statusMd.innhold;
 
-  const prosjektsti =
-    tjeneste.prosjektstiPerProsjekt?.[prosjekt.id] ??
-    prosjekt.prosjektsti ??
-    '';
+  const repoUrl = lagRepoUrl(prosjekt);
 
   const byggerPaHeader =
     byggerPaSteg.length > 0 ? `steg ${byggerPaSteg.join(',')}` : 'ingen';
@@ -241,15 +239,16 @@ function byggPromptTekst(
     sporsmal: sporsmal.trim(),
     status: statusTekst.trim(),
     tidligere: tidligereTekst,
-    prosjektsti: prosjektsti || '(ikke oppgitt)',
+    repo: repoUrl ?? '(ikke oppgitt i config)',
   });
 
-  const deler = [headerLinje, kropp];
+  const repoLinje = lagRepoLinjer(prosjekt, tjeneste.type === 'lokal');
+  const deler = repoLinje ? [headerLinje, repoLinje, kropp] : [headerLinje, kropp];
 
   if (tjeneste.type === 'lokal') {
-    deler.push(
-      `[Lokal prosjektsjekk: Les relevante filer direkte i ${prosjektsti || 'prosjektmappen'}. Ingen rå kode limes inn.]`,
-    );
+    if (!repoUrl) {
+      deler.push('[Agent: ingen repo er oppgitt i config for dette prosjektet.]');
+    }
   } else if (vedlegg.length > 0 && !kuttValg.fjernVedlegg) {
     const vedleggTekst = vedlegg
       .map((v) => `### Vedlegg: ${v.navn}\n\`\`\`\n${v.innhold}\n\`\`\``)

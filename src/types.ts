@@ -10,7 +10,6 @@ export interface Tjeneste {
   storrelsesgrense: number;
   standardUrl?: string;
   urlPerProsjekt?: Record<string, string>;
-  prosjektstiPerProsjekt?: Record<string, string>;
 }
 
 export interface Prosjekt {
@@ -18,8 +17,10 @@ export interface Prosjekt {
   navn: string;
   /** Mappenavn under prosjekter/ i datamappen */
   mappe: string;
-  /** Lokal filsti til kodebasen (brukes av lokale agenter som Antigravity) */
-  prosjektsti?: string;
+  /** GitHub-repo som `eier/navn` eller full github.com-adresse */
+  repo?: string;
+  /** Gren i repoet, standard er main */
+  repoGren?: string;
 }
 
 export type KjorerTiming = 'forst' | 'etter_forrige' | 'samtidig_med_forrige' | 'av';

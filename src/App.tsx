@@ -17,6 +17,7 @@ import {
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ServiceIcon } from './components/ServiceIcon';
 import { validerUtklippstavle } from './core/clipboardValidator';
+import { lagRepoUrl } from './core/repoLenke';
 import { parseEnighetOgUenighet, parseKjernen } from './core/kjernenParser';
 import { byggPrompt, type KuttValg } from './core/promptBuilder';
 import {
@@ -677,6 +678,17 @@ export default function App() {
               <FileText size={15} />
               Åpne status.md
             </button>
+          )}
+          {aktivtProsjekt && lagRepoUrl(aktivtProsjekt) && (
+            <a
+              className="jarvis-btn"
+              href={lagRepoUrl(aktivtProsjekt)}
+              target="_blank"
+              rel="noreferrer noopener"
+            >
+              <ExternalLink size={15} />
+              Åpne repo
+            </a>
           )}
           <button type="button" className="jarvis-btn" onClick={startNyKjoring}>
             <RefreshCw size={15} />
