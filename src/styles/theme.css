@@ -1,0 +1,33 @@
+/* Isolert Jarvis-tema i CSS-variabler.
+   Utseendet kan endres her uten å røre applikasjonslogikken. */
+
+:root {
+  --j-bg: #070b12;
+  --j-bg-elevated: #0d1420;
+  --j-bg-card: #111a29;
+  --j-bg-input: #09101a;
+  --j-border: rgba(56, 189, 248, 0.18);
+  --j-border-strong: rgba(56, 189, 248, 0.45);
+
+  --j-text: #e2e8f0;
+  --j-text-muted: #94a3b8;
+  --j-text-dim: #64748b;
+
+  --j-accent: #38bdf8;
+  --j-accent-strong: #22d3ee;
+  --j-accent-soft: rgba(56, 189, 248, 0.12);
+  --j-glow: 0 0 22px rgba(56, 189, 248, 0.16);
+  --j-glow-strong: 0 0 28px rgba(34, 211, 238, 0.28);
+
+  --j-ok: #34d399;
+  --j-ok-soft: rgba(52, 211, 153, 0.14);
+  --j-warn: #fbbf24;
+  --j-warn-soft: rgba(251, 191, 36, 0.14);
+  --j-danger: #f87171;
+  --j-danger-soft: rgba(248, 113, 113, 0.14);
+
+  --j-radius: 10px;
+  --j-radius-sm: 6px;
+  --j-font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --j-font-mono: ui-monospace, 'Cascadia Code', Consolas, monospace;
+}

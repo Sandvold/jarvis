@@ -1,0 +1,1498 @@
+import { useRegisterSW } from 'virtual:pwa-register/react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ClipboardCopy,
+  ClipboardPaste,
+  ExternalLink,
+  FileText,
+  FolderOpen,
+  Play,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  SkipForward,
+  Trash2,
+} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ServiceIcon } from './components/ServiceIcon';
+import { validerUtklippstavle } from './core/clipboardValidator';
+import { parseEnighetOgUenighet, parseKjernen } from './core/kjernenParser';
+import { byggPrompt, type KuttValg } from './core/promptBuilder';
+import {
+  arkiverStegVersjon,
+  lagKjoringMappeNavn,
+  lagreKjoringMeta,
+  lagreStegPrompt,
+  lagreStegSvar,
+  lesConfig,
+  lesRolleMaler,
+  lesStatusMd,
+} from './storage/fsStorage';
+import {
+  hentLagretMappeHandtak,
+  lagreMappeHandtak,
+  sjekkMappeTillatelse,
+  type TillatelseStatus,
+} from './storage/idbHandle';
+import type {
+  JarvisConfig,
+  KjorerTiming,
+  KjoringMeta,
+  Modus,
+  PromptByggResultat,
+  Prosjekt,
+  StatusMdData,
+  StegStatus,
+  StegTilstand,
+  Tjeneste,
+  Vedlegg,
+} from './types';
+
+const LS_PROSJEKT = 'jarvis:sistProsjekt';
+const LS_MODUS = 'jarvis:sistModus';
+
+const STATUS_TEKST: Record<StegStatus, { label: string; hint: string; cls: string }> = {
+  ikke_startet: {
+    label: 'Kopier prompten',
+    hint: 'Klar til å kopiere prompt til utklippstavlen.',
+    cls: '',
+  },
+  kopiert: {
+    label: 'Venter på svar',
+    hint: 'Lim inn i tjenesten og kopier svaret.',
+    cls: 'info',
+  },
+  venter_pa_svar: {
+    label: 'Venter på svar',
+    hint: 'Lim inn i tjenesten og kopier svaret.',
+    cls: 'info',
+  },
+  svar_mottatt: {
+    label: 'Svar mottatt',
+    hint: 'Svar hentet; klar for neste steg.',
+    cls: 'ok',
+  },
+  fullfort: {
+    label: 'Fullført',
+    hint: 'Lagret i kjøringsmappen.',
+    cls: 'ok',
+  },
+  hoppet_over: {
+    label: 'Hoppet over',
+    hint: 'Utelatt fra denne kjøringen.',
+    cls: 'warn',
+  },
+};
+
+function lagStegFraModus(modus: Modus): StegTilstand[] {
+  return modus.steg.map((s, idx) => ({
+    nummer: idx + 1,
+    tjenesteId: s.tjenesteId,
+    rolle: s.rolle,
+    kjorer: s.kjorer,
+    utforelse: s.utforelse ?? 'manuell',
+    status: s.kjorer === 'av' ? 'hoppet_over' : 'ikke_startet',
+  }));
+}
+
+function hentTjenesteUrl(tjeneste: Tjeneste | undefined, prosjektId: string): string | undefined {
+  if (!tjeneste || tjeneste.type !== 'web') return undefined;
+  return tjeneste.urlPerProsjekt?.[prosjektId] ?? tjeneste.standardUrl;
+}
+
+function trekkUtStatusForslag(tekst: string): string {
+  const match = tekst.match(/```(?:markdown|md)?\s*\n([\s\S]*?)```/i);
+  if (match && match[1].trim()) return match[1].trim();
+  return tekst.trim();
+}
+
+export default function App() {
+  const {
+    needRefresh: [needRefresh],
+    updateServiceWorker,
+  } = useRegisterSW();
+
+  const [mappeHandle, setMappeHandle] = useState<FileSystemDirectoryHandle | null>(null);
+  const [tillatelse, setTillatelse] = useState<TillatelseStatus | 'ukjent'>('ukjent');
+  const [feilmelding, setFeilmelding] = useState<string | null>(null);
+  const [infoMelding, setInfoMelding] = useState<string | null>(null);
+
+  const [config, setConfig] = useState<JarvisConfig | null>(null);
+  const [rolleMaler, setRolleMaler] = useState<Record<string, string>>({});
+  const [prosjektId, setProsjektId] = useState<string>('');
+  const [modusId, setModusId] = useState<string>('');
+  const [statusMd, setStatusMd] = useState<StatusMdData | null>(null);
+
+  const [sporsmal, setSporsmal] = useState<string>('');
+  const [vedlegg, setVedlegg] = useState<Vedlegg[]>([]);
+  const [nyttVedleggNavn, setNyttVedleggNavn] = useState('');
+  const [nyttVedleggTekst, setNyttVedleggTekst] = useState('');
+  const [visVedleggForm, setVisVedleggForm] = useState(false);
+
+  const [kjoringId, setKjoringId] = useState<string>(() => lagKjoringMappeNavn());
+  const [kjoringOpprettet, setKjoringOpprettet] = useState<string>(() => new Date().toISOString());
+  const [stegListe, setStegListe] = useState<StegTilstand[]>([]);
+  const [utvidedeKort, setUtvidedeKort] = useState<Record<number, boolean>>({});
+
+  // Modaler
+  const [kuttModal, setKuttModal] = useState<{
+    stegNummer: number;
+    resultat: PromptByggResultat;
+    valgteKutt: KuttValg;
+  } | null>(null);
+
+  const [svarModal, setSvarModal] = useState<{
+    stegNummer: number;
+    tekst: string;
+    advarsler: string[];
+    kjernen: string | null;
+    manglerKjernen: boolean;
+  } | null>(null);
+
+  const [omkjoringModal, setOmkjoringModal] = useState<{
+    stegNummer: number;
+    nyttSporsmal: string;
+    nyttSvar: string;
+  } | null>(null);
+
+  const [visStatusModal, setVisStatusModal] = useState(false);
+
+  const stotterFsApi = typeof window !== 'undefined' && 'showDirectoryPicker' in window;
+
+  const lastInnDataFraMappe = useCallback(
+    async (handle: FileSystemDirectoryHandle) => {
+      try {
+        setFeilmelding(null);
+        const cfg = await lesConfig(handle);
+        const rolleNavn = Array.from(
+          new Set([
+            ...Object.keys(cfg.roller ?? {}),
+            ...cfg.moduser.flatMap((m) => m.steg.map((s) => s.rolle)),
+            'svarer',
+            'kritiserer',
+            'sjekker-prosjekt',
+            'syntese',
+            'uavhengig-kontroll',
+          ]),
+        );
+        const maler = await lesRolleMaler(handle, rolleNavn);
+        setConfig(cfg);
+        setRolleMaler(maler);
+
+        const lagretProsjekt = localStorage.getItem(LS_PROSJEKT);
+        const valgtProsjekt =
+          cfg.prosjekter.find((p) => p.id === lagretProsjekt) ?? cfg.prosjekter[0];
+
+        const lagretModus = localStorage.getItem(LS_MODUS);
+        const valgtModus =
+          cfg.moduser.find((m) => m.id === lagretModus) ?? cfg.moduser[0];
+
+        if (valgtProsjekt) {
+          setProsjektId(valgtProsjekt.id);
+          const smd = await lesStatusMd(handle, valgtProsjekt);
+          setStatusMd(smd);
+        }
+        if (valgtModus) {
+          setModusId(valgtModus.id);
+          setStegListe(lagStegFraModus(valgtModus));
+        }
+      } catch (err) {
+        setFeilmelding(
+          err instanceof Error ? err.message : 'Kunne ikke lese datamappen.',
+        );
+      }
+    },
+    [],
+  );
+
+  // Last lagret mappehåndtak fra IndexedDB ved oppstart
+  useEffect(() => {
+    let aktiv = true;
+    (async () => {
+      try {
+        const lagret = await hentLagretMappeHandtak();
+        if (!aktiv || !lagret) return;
+        setMappeHandle(lagret);
+        const status = await sjekkMappeTillatelse(lagret, false);
+        if (!aktiv) return;
+        setTillatelse(status);
+        if (status === 'granted') {
+          await lastInnDataFraMappe(lagret);
+        }
+      } catch {
+        // Ignorer IndexedDB-feil ved første oppstart
+      }
+    })();
+    return () => {
+      aktiv = false;
+    };
+  }, [lastInnDataFraMappe]);
+
+  const velgMappe = async () => {
+    if (!stotterFsApi) {
+      setFeilmelding(
+        'Nettleseren støtter ikke File System Access API. Bruk Chrome eller Edge på Windows.',
+      );
+      return;
+    }
+    try {
+      const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
+      await lagreMappeHandtak(handle);
+      setMappeHandle(handle);
+      setTillatelse('granted');
+      await lastInnDataFraMappe(handle);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      setFeilmelding('Kunne ikke åpne valgt mappe.');
+    }
+  };
+
+  const beOmTillatelsePaNytt = async () => {
+    if (!mappeHandle) return;
+    try {
+      const status = await sjekkMappeTillatelse(mappeHandle, true);
+      setTillatelse(status);
+      if (status === 'granted') {
+        await lastInnDataFraMappe(mappeHandle);
+      } else {
+        setFeilmelding(
+          'Tilgang til datamappen ble avslått. Klikk «Gi tilgang» eller velg mappen på nytt.',
+        );
+      }
+    } catch {
+      setFeilmelding('Tillatelse til datamappen utløp eller ble avslått.');
+    }
+  };
+
+  const aktivtProsjekt: Prosjekt | undefined = useMemo(
+    () => config?.prosjekter.find((p) => p.id === prosjektId),
+    [config, prosjektId],
+  );
+
+  const aktivModus: Modus | undefined = useMemo(
+    () => config?.moduser.find((m) => m.id === modusId),
+    [config, modusId],
+  );
+
+  const tjenesteMap = useMemo(() => {
+    const m = new Map<string, Tjeneste>();
+    for (const t of config?.tjenester ?? []) m.set(t.id, t);
+    return m;
+  }, [config]);
+
+  const byttProsjekt = async (nyId: string) => {
+    setProsjektId(nyId);
+    localStorage.setItem(LS_PROSJEKT, nyId);
+    const p = config?.prosjekter.find((x) => x.id === nyId);
+    if (p && mappeHandle) {
+      const smd = await lesStatusMd(mappeHandle, p);
+      setStatusMd(smd);
+    }
+  };
+
+  const byttModus = (nyId: string) => {
+    setModusId(nyId);
+    localStorage.setItem(LS_MODUS, nyId);
+    const m = config?.moduser.find((x) => x.id === nyId);
+    if (m) {
+      setStegListe(lagStegFraModus(m));
+      setKjoringId(lagKjoringMappeNavn());
+      setKjoringOpprettet(new Date().toISOString());
+    }
+  };
+
+  const startNyKjoring = () => {
+    if (aktivModus) {
+      setStegListe(lagStegFraModus(aktivModus));
+    }
+    setKjoringId(lagKjoringMappeNavn());
+    setKjoringOpprettet(new Date().toISOString());
+    setInfoMelding('Ny kjøring klargjort.');
+  };
+
+  const lagreMetaTilDisk = useCallback(
+    async (oppdaterteSteg: StegTilstand[]) => {
+      if (!mappeHandle || !aktivtProsjekt || !aktivModus || !statusMd) return;
+      const meta: KjoringMeta = {
+        id: kjoringId,
+        prosjektId: aktivtProsjekt.id,
+        modusId: aktivModus.id,
+        sporsmal,
+        statusMdVersjon: statusMd.versjonId,
+        opprettet: kjoringOpprettet,
+        oppdatert: new Date().toISOString(),
+        steg: oppdaterteSteg.map((s) => ({
+          nummer: s.nummer,
+          tjenesteId: s.tjenesteId,
+          rolle: s.rolle,
+          kjorer: s.kjorer,
+          utforelse: s.utforelse,
+          status: s.status,
+          tidspunktKopiert: s.tidspunktKopiert,
+          tidspunktSvar: s.tidspunktSvar,
+        })),
+      };
+      await lagreKjoringMeta(mappeHandle, aktivtProsjekt, kjoringId, meta);
+    },
+    [mappeHandle, aktivtProsjekt, aktivModus, statusMd, kjoringId, sporsmal, kjoringOpprettet],
+  );
+
+  const byggForSteg = useCallback(
+    (steg: StegTilstand, kuttValg?: KuttValg): PromptByggResultat | null => {
+      if (!aktivtProsjekt || !aktivModus || !statusMd) return null;
+      const tjeneste = tjenesteMap.get(steg.tjenesteId);
+      if (!tjeneste) return null;
+      const mal =
+        rolleMaler[steg.rolle] ??
+        'Rolle: ' +
+          steg.rolle +
+          '\n\nSpørsmål:\n{{spørsmål}}\n\nStatus:\n{{status}}\n\nTidligere:\n{{tidligere}}\n\nAvslutt med `## Kjernen` (maks 100 ord).';
+      return byggPrompt({
+        prosjekt: aktivtProsjekt,
+        modus: aktivModus,
+        gjeldendeSteg: steg,
+        alleSteg: stegListe,
+        tjeneste,
+        rolleMal: mal,
+        sporsmal,
+        statusMd,
+        vedlegg,
+        kuttValg,
+      });
+    },
+    [aktivtProsjekt, aktivModus, statusMd, tjenesteMap, rolleMaler, stegListe, sporsmal, vedlegg],
+  );
+
+  const utforKopierPrompt = useCallback(
+    async (stegNummer: number, kuttValg?: KuttValg) => {
+      const steg = stegListe.find((s) => s.nummer === stegNummer);
+      if (!steg || !mappeHandle || !aktivtProsjekt) return;
+      const res = byggForSteg(steg, kuttValg);
+      if (!res) return;
+
+      if (res.maling.overskredet && !kuttValg) {
+        setKuttModal({
+          stegNummer,
+          resultat: res,
+          valgteKutt: {},
+        });
+        return;
+      }
+
+      await navigator.clipboard.writeText(res.prompt);
+      await lagreStegPrompt(
+        mappeHandle,
+        aktivtProsjekt,
+        kjoringId,
+        stegNummer,
+        res.prompt,
+      );
+
+      const na = new Date().toISOString();
+      const oppdatert = stegListe.map((s) =>
+        s.nummer === stegNummer
+          ? {
+              ...s,
+              prompt: res.prompt,
+              status: 'kopiert' as StegStatus,
+              tidspunktKopiert: na,
+            }
+          : s,
+      );
+      setStegListe(oppdatert);
+      await lagreMetaTilDisk(oppdatert);
+
+      const manglerTekst =
+        res.manglerKjernenISteg.length > 0
+          ? ` (Advarsel: mangler Kjernen i steg ${res.manglerKjernenISteg.join(', ')})`
+          : '';
+      setInfoMelding(
+        `Prompt for steg ${stegNummer} kopiert til utklippstavlen og lagret.${manglerTekst}`,
+      );
+    },
+    [stegListe, mappeHandle, aktivtProsjekt, byggForSteg, kjoringId, lagreMetaTilDisk],
+  );
+
+  const apneHentSvarModal = useCallback(async (stegNummer: number) => {
+    try {
+      const tekst = await navigator.clipboard.readText();
+      const val = validerUtklippstavle(tekst);
+      const kjernenRes = parseKjernen(tekst);
+      setSvarModal({
+        stegNummer,
+        tekst,
+        advarsler: val.advarsler,
+        kjernen: kjernenRes.kjernen,
+        manglerKjernen: kjernenRes.manglerKjernen,
+      });
+    } catch {
+      setFeilmelding(
+        'Kunne ikke lese utklippstavlen. Gi nettleseren tilgang til utklippstavlen.',
+      );
+    }
+  }, []);
+
+  const lagreHentetSvar = async () => {
+    if (!svarModal || !mappeHandle || !aktivtProsjekt) return;
+    const { stegNummer, tekst, kjernen, manglerKjernen } = svarModal;
+    await lagreStegSvar(mappeHandle, aktivtProsjekt, kjoringId, stegNummer, tekst);
+
+    const { enighet, uenighet } = parseEnighetOgUenighet(tekst);
+    const na = new Date().toISOString();
+    const oppdatert = stegListe.map((s) =>
+      s.nummer === stegNummer
+        ? {
+            ...s,
+            svar: tekst,
+            kjernen: kjernen ?? undefined,
+            manglerKjernen,
+            enighet,
+            uenighet,
+            status: 'fullfort' as StegStatus,
+            tidspunktSvar: na,
+          }
+        : s,
+    );
+    setStegListe(oppdatert);
+    await lagreMetaTilDisk(oppdatert);
+    setSvarModal(null);
+    setInfoMelding(`Svar for steg ${stegNummer} lagret.`);
+  };
+
+  const hoppOverSteg = async (stegNummer: number) => {
+    const oppdatert = stegListe.map((s) =>
+      s.nummer === stegNummer
+        ? { ...s, status: 'hoppet_over' as StegStatus }
+        : s,
+    );
+    setStegListe(oppdatert);
+    await lagreMetaTilDisk(oppdatert);
+  };
+
+  const kjorOmHerfra = async () => {
+    if (!omkjoringModal || !mappeHandle || !aktivtProsjekt) return;
+    const { stegNummer, nyttSporsmal, nyttSvar } = omkjoringModal;
+    setSporsmal(nyttSporsmal);
+
+    const oppdatert: StegTilstand[] = [];
+    for (const s of stegListe) {
+      if (s.nummer < stegNummer) {
+        oppdatert.push(s);
+        continue;
+      }
+      const versjonNr = (s.tidligereVersjoner?.length ?? 0) + 1;
+      const gammelVersjon =
+        s.prompt || s.svar
+          ? {
+              versjon: versjonNr,
+              tidspunkt: new Date().toISOString(),
+              prompt: s.prompt,
+              svar: s.svar,
+              kjernen: s.kjernen,
+              tenkning: s.tenkning,
+            }
+          : null;
+      if (gammelVersjon) {
+        await arkiverStegVersjon(
+          mappeHandle,
+          aktivtProsjekt,
+          kjoringId,
+          s,
+          gammelVersjon,
+        );
+      }
+      const arkivListe = gammelVersjon
+        ? [...(s.tidligereVersjoner ?? []), gammelVersjon]
+        : s.tidligereVersjoner;
+
+      if (s.nummer === stegNummer && nyttSvar.trim()) {
+        const kRes = parseKjernen(nyttSvar);
+        await lagreStegSvar(
+          mappeHandle,
+          aktivtProsjekt,
+          kjoringId,
+          s.nummer,
+          nyttSvar,
+          s.tenkning,
+        );
+        oppdatert.push({
+          ...s,
+          svar: nyttSvar,
+          kjernen: kRes.kjernen ?? undefined,
+          manglerKjernen: kRes.manglerKjernen,
+          status: 'fullfort',
+          tidligereVersjoner: arkivListe,
+        });
+      } else {
+        oppdatert.push({
+          ...s,
+          prompt: undefined,
+          svar: undefined,
+          kjernen: undefined,
+          manglerKjernen: undefined,
+          status: s.kjorer === 'av' ? 'hoppet_over' : 'ikke_startet',
+          tidligereVersjoner: arkivListe,
+        });
+      }
+    }
+
+    setStegListe(oppdatert);
+    await lagreMetaTilDisk(oppdatert);
+    setOmkjoringModal(null);
+    setInfoMelding(
+      `Kjører om fra steg ${stegNummer}. Tidligere versjoner er arkivert.`,
+    );
+  };
+
+  // Finn neste handling for «Neste»-knappen
+  const nesteHandling = useMemo(() => {
+    for (const s of stegListe) {
+      if (s.kjorer === 'av' || s.status === 'hoppet_over' || s.status === 'fullfort') {
+        continue;
+      }
+      if (s.status === 'ikke_startet') {
+        return { stegNummer: s.nummer, type: 'kopier' as const, label: `Neste: Kopier steg ${s.nummer}` };
+      }
+      if (s.status === 'kopiert' || s.status === 'venter_pa_svar') {
+        return { stegNummer: s.nummer, type: 'hent' as const, label: `Neste: Hent svar steg ${s.nummer}` };
+      }
+    }
+    return null;
+  }, [stegListe]);
+
+  const utforNesteHandling = useCallback(() => {
+    if (!document.hasFocus() || !nesteHandling) return;
+    if (nesteHandling.type === 'kopier') {
+      void utforKopierPrompt(nesteHandling.stegNummer);
+    } else {
+      void apneHentSvarModal(nesteHandling.stegNummer);
+    }
+  }, [nesteHandling, utforKopierPrompt, apneHentSvarModal]);
+
+  // Hurtigtast Alt+N — virker bare når appvinduet har fokus
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (!document.hasFocus()) return;
+      if (e.altKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        utforNesteHandling();
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [utforNesteHandling]);
+
+  const leggTilSteg = () => {
+    const forsteTjeneste = config?.tjenester[0]?.id ?? 'claude';
+    const nytt: StegTilstand = {
+      nummer: stegListe.length + 1,
+      tjenesteId: forsteTjeneste,
+      rolle: 'svarer',
+      kjorer: stegListe.length === 0 ? 'forst' : 'etter_forrige',
+      utforelse: 'manuell',
+      status: 'ikke_startet',
+    };
+    setStegListe([...stegListe, nytt]);
+  };
+
+  const oppdaterStegFelt = <K extends keyof StegTilstand>(
+    nummer: number,
+    felt: K,
+    verdi: StegTilstand[K],
+  ) => {
+    setStegListe((prev) =>
+      prev.map((s) => {
+        if (s.nummer !== nummer) return s;
+        const neste = { ...s, [felt]: verdi };
+        if (felt === 'kjorer' && verdi === 'av') {
+          neste.status = 'hoppet_over';
+        } else if (felt === 'kjorer' && s.status === 'hoppet_over') {
+          neste.status = 'ikke_startet';
+        }
+        return neste;
+      }),
+    );
+  };
+
+  const oppdaterTenkning = async (nummer: number, tekst: string) => {
+    setStegListe((prev) =>
+      prev.map((s) => (s.nummer === nummer ? { ...s, tenkning: tekst } : s)),
+    );
+    const steg = stegListe.find((s) => s.nummer === nummer);
+    if (mappeHandle && aktivtProsjekt && steg?.svar) {
+      await lagreStegSvar(
+        mappeHandle,
+        aktivtProsjekt,
+        kjoringId,
+        nummer,
+        steg.svar,
+        tekst,
+      );
+    }
+  };
+
+  const leggTilVedleggFraFil = async (files: FileList | null) => {
+    if (!files) return;
+    const nye: Vedlegg[] = [];
+    for (const file of Array.from(files)) {
+      const tekst = await file.text();
+      nye.push({
+        id: `${Date.now()}-${file.name}`,
+        navn: file.name,
+        innhold: tekst,
+      });
+    }
+    setVedlegg((prev) => [...prev, ...nye]);
+  };
+
+  return (
+    <div className="jarvis-shell">
+      <header className="jarvis-header">
+        <div className="jarvis-brand">
+          <img src="./icon.svg" alt="Jarvis" width={32} height={32} />
+          <div>
+            <h1>JARVIS</h1>
+            <span>Lokalt KI-arbeidsbord · v1</span>
+          </div>
+        </div>
+        <div className="jarvis-header-actions">
+          {nesteHandling && (
+            <button
+              type="button"
+              className="jarvis-btn primary"
+              onClick={utforNesteHandling}
+              title="Hurtigtast: Alt+N (kun når vinduet har fokus)"
+            >
+              <Play size={15} />
+              {nesteHandling.label} (Alt+N)
+            </button>
+          )}
+          {statusMd && (
+            <button
+              type="button"
+              className="jarvis-btn"
+              onClick={() => setVisStatusModal(true)}
+            >
+              <FileText size={15} />
+              Åpne status.md
+            </button>
+          )}
+          <button type="button" className="jarvis-btn" onClick={startNyKjoring}>
+            <RefreshCw size={15} />
+            Ny kjøring
+          </button>
+          <button type="button" className="jarvis-btn" onClick={velgMappe}>
+            <FolderOpen size={15} />
+            {mappeHandle ? mappeHandle.name : 'Velg datamappe'}
+          </button>
+        </div>
+      </header>
+
+      {needRefresh && (
+        <div className="jarvis-banner">
+          <span>
+            Ny versjon av Jarvis er klar — aktiveres automatisk ved neste åpning.
+          </span>
+          <button
+            type="button"
+            className="jarvis-btn sm primary"
+            onClick={() => updateServiceWorker(true)}
+          >
+            Last inn på nytt nå
+          </button>
+        </div>
+      )}
+
+      {feilmelding && (
+        <div className="jarvis-banner danger">
+          <span>
+            <AlertTriangle size={16} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+            {feilmelding}
+          </span>
+          <button
+            type="button"
+            className="jarvis-btn sm"
+            onClick={() => setFeilmelding(null)}
+          >
+            Lukk
+          </button>
+        </div>
+      )}
+
+      {infoMelding && (
+        <div className="jarvis-banner">
+          <span>{infoMelding}</span>
+          <button
+            type="button"
+            className="jarvis-btn sm"
+            onClick={() => setInfoMelding(null)}
+          >
+            OK
+          </button>
+        </div>
+      )}
+
+      {/* Mappe / tillatelse mangler */}
+      {(!mappeHandle || tillatelse !== 'granted') && (
+        <section className="jarvis-panel">
+          <h2>
+            <FolderOpen size={18} />
+            Koble til lokal datamappe (jarvis-minne)
+          </h2>
+          {!stotterFsApi ? (
+            <p>
+              Denne nettleseren støtter ikke File System Access API. Åpne Jarvis i
+              Chrome eller Edge på Windows.
+            </p>
+          ) : mappeHandle && tillatelse !== 'granted' ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <p>
+                Tillatelsen til mappen <strong>{mappeHandle.name}</strong> har
+                utløpt eller ble ikke gitt ennå.
+              </p>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  className="jarvis-btn primary"
+                  onClick={beOmTillatelsePaNytt}
+                >
+                  Gi tilgang til {mappeHandle.name}
+                </button>
+                <button type="button" className="jarvis-btn" onClick={velgMappe}>
+                  Velg annen mappe
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <p>
+                Velg den lokale klonen av ditt private <code>jarvis-minne</code>
+                -repo (som inneholder <code>config.json</code>,{' '}
+                <code>prompts/</code> og <code>prosjekter/</code>).
+              </p>
+              <button
+                type="button"
+                className="jarvis-btn primary"
+                style={{ width: 'fit-content' }}
+                onClick={velgMappe}
+              >
+                <FolderOpen size={16} />
+                Velg datamappe
+              </button>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Hovedarbeidsbord */}
+      {config && tillatelse === 'granted' && (
+        <>
+          <section className="jarvis-panel">
+            <div className="jarvis-top-grid">
+              <div className="jarvis-field">
+                <label htmlFor="prosjekt-velger">Prosjekt</label>
+                <select
+                  id="prosjekt-velger"
+                  className="jarvis-select"
+                  value={prosjektId}
+                  onChange={(e) => void byttProsjekt(e.target.value)}
+                >
+                  {config.prosjekter.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.navn}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="jarvis-field">
+                <label htmlFor="modus-velger">Modus</label>
+                <select
+                  id="modus-velger"
+                  className="jarvis-select"
+                  value={modusId}
+                  onChange={(e) => byttModus(e.target.value)}
+                >
+                  {config.moduser.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.navn}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="jarvis-field">
+                <label>status.md-versjon</label>
+                <div className="jarvis-input" style={{ color: 'var(--j-text-muted)' }}>
+                  {statusMd?.versjonId ?? '—'}
+                </div>
+              </div>
+            </div>
+
+            <div className="jarvis-field" style={{ marginBottom: 12 }}>
+              <label htmlFor="sporsmal-felt">Spørsmål / oppgave</label>
+              <textarea
+                id="sporsmal-felt"
+                className="jarvis-textarea"
+                placeholder="Skriv spørsmålet eller problemet du vil kjøre gjennom arbeidsbordet..."
+                value={sporsmal}
+                onChange={(e) => setSporsmal(e.target.value)}
+              />
+            </div>
+
+            <div className="jarvis-field">
+              <label>Tekstvedlegg (sendes kun til web-tjenester, aldri til lokale agenter)</label>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                <label className="jarvis-btn sm" style={{ cursor: 'pointer' }}>
+                  <Plus size={14} />
+                  Last inn tekstfil
+                  <input
+                    type="file"
+                    multiple
+                    accept=".txt,.md,.ts,.tsx,.js,.py,.json,.css,.html"
+                    style={{ display: 'none' }}
+                    onChange={(e) => void leggTilVedleggFraFil(e.target.files)}
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="jarvis-btn sm"
+                  onClick={() => setVisVedleggForm((v) => !v)}
+                >
+                  <Plus size={14} />
+                  Lim inn tekstvedlegg
+                </button>
+              </div>
+
+              {visVedleggForm && (
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                    marginTop: 8,
+                    padding: 10,
+                    background: 'var(--j-bg-card)',
+                    borderRadius: 'var(--j-radius-sm)',
+                    border: '1px solid var(--j-border)',
+                  }}
+                >
+                  <input
+                    className="jarvis-input"
+                    placeholder="Navn på vedlegg (f.eks. feilmelding.txt)"
+                    value={nyttVedleggNavn}
+                    onChange={(e) => setNyttVedleggNavn(e.target.value)}
+                  />
+                  <textarea
+                    className="jarvis-textarea"
+                    placeholder="Lim inn tekst eller kodeutdrag..."
+                    value={nyttVedleggTekst}
+                    onChange={(e) => setNyttVedleggTekst(e.target.value)}
+                  />
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button
+                      type="button"
+                      className="jarvis-btn sm primary"
+                      onClick={() => {
+                        if (!nyttVedleggTekst.trim()) return;
+                        setVedlegg((prev) => [
+                          ...prev,
+                          {
+                            id: String(Date.now()),
+                            navn: nyttVedleggNavn.trim() || `vedlegg-${prev.length + 1}.txt`,
+                            innhold: nyttVedleggTekst,
+                          },
+                        ]);
+                        setNyttVedleggNavn('');
+                        setNyttVedleggTekst('');
+                        setVisVedleggForm(false);
+                      }}
+                    >
+                      Legg til vedlegg
+                    </button>
+                    <button
+                      type="button"
+                      className="jarvis-btn sm"
+                      onClick={() => setVisVedleggForm(false)}
+                    >
+                      Avbryt
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {vedlegg.length > 0 && (
+                <div className="jarvis-vedlegg-list">
+                  {vedlegg.map((v) => (
+                    <span key={v.id} className="jarvis-vedlegg-chip">
+                      {v.navn} ({v.innhold.length} tegn)
+                      <button
+                        type="button"
+                        aria-label={`Fjern ${v.navn}`}
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          cursor: 'pointer',
+                          padding: 0,
+                          display: 'inline-flex',
+                        }}
+                        onClick={() =>
+                          setVedlegg((prev) => prev.filter((x) => x.id !== v.id))
+                        }
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* Stegtabell */}
+          <section className="jarvis-panel">
+            <h2>Steg i kjøringen</h2>
+            <div className="jarvis-table-wrap">
+              <table className="jarvis-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Hvem</th>
+                    <th>Rolle</th>
+                    <th>Kjører</th>
+                    <th>Status</th>
+                    <th>Størrelse</th>
+                    <th>Handlinger</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {stegListe.map((steg) => {
+                    const tjeneste = tjenesteMap.get(steg.tjenesteId);
+                    const url = hentTjenesteUrl(tjeneste, prosjektId);
+                    const stInfo = STATUS_TEKST[steg.status];
+                    const bygg = byggForSteg(steg);
+                    const roller = Object.keys(
+                      config.roller ?? {
+                        svarer: { navn: 'Svarer' },
+                        kritiserer: { navn: 'Kritiserer' },
+                        'sjekker-prosjekt': { navn: 'Sjekker mot prosjekt' },
+                        syntese: { navn: 'Syntese' },
+                        'uavhengig-kontroll': { navn: 'Uavhengig kontroll' },
+                      },
+                    );
+
+                    return (
+                      <tr key={steg.nummer}>
+                        <td>{steg.nummer}</td>
+                        <td>
+                          <select
+                            className="jarvis-select"
+                            value={steg.tjenesteId}
+                            onChange={(e) =>
+                              oppdaterStegFelt(steg.nummer, 'tjenesteId', e.target.value)
+                            }
+                          >
+                            {config.tjenester.map((t) => (
+                              <option key={t.id} value={t.id}>
+                                {t.navn}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td>
+                          <select
+                            className="jarvis-select"
+                            value={steg.rolle}
+                            onChange={(e) =>
+                              oppdaterStegFelt(steg.nummer, 'rolle', e.target.value)
+                            }
+                          >
+                            {roller.map((r) => (
+                              <option key={r} value={r}>
+                                {config.roller?.[r]?.navn ?? r}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td>
+                          <select
+                            className="jarvis-select"
+                            value={steg.kjorer}
+                            onChange={(e) =>
+                              oppdaterStegFelt(
+                                steg.nummer,
+                                'kjorer',
+                                e.target.value as KjorerTiming,
+                              )
+                            }
+                          >
+                            <option value="forst">Først</option>
+                            <option value="etter_forrige">Etter forrige</option>
+                            <option value="samtidig_med_forrige">Samtidig med forrige</option>
+                            <option value="av">Av</option>
+                          </select>
+                        </td>
+                        <td>
+                          <div className="jarvis-status-pill">
+                            <span className={`jarvis-badge ${stInfo.cls}`}>
+                              {stInfo.label}
+                            </span>
+                            <span className="jarvis-hint">{stInfo.hint}</span>
+                          </div>
+                        </td>
+                        <td>
+                          {bygg ? (
+                            <div className="jarvis-status-pill">
+                              <span
+                                className={`jarvis-badge ${
+                                  bygg.maling.overskredet ? 'danger' : ''
+                                }`}
+                              >
+                                ~{bygg.maling.estimerteTokens} / {bygg.maling.grense} tok
+                              </span>
+                              <span className="jarvis-hint">
+                                {bygg.maling.tegn} tegn · {bygg.maling.ord} ord
+                              </span>
+                            </div>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                        <td>
+                          <div className="jarvis-actions-cell">
+                            <button
+                              type="button"
+                              className="jarvis-btn sm primary"
+                              disabled={steg.kjorer === 'av'}
+                              onClick={() => void utforKopierPrompt(steg.nummer)}
+                            >
+                              <ClipboardCopy size={13} />
+                              Kopier prompt
+                            </button>
+                            {url && (
+                              <a
+                                className="jarvis-btn sm"
+                                href={url}
+                                target="_blank"
+                                rel="noreferrer"
+                              >
+                                <ExternalLink size={13} />
+                                Åpne
+                              </a>
+                            )}
+                            <button
+                              type="button"
+                              className="jarvis-btn sm"
+                              disabled={steg.kjorer === 'av'}
+                              onClick={() => void apneHentSvarModal(steg.nummer)}
+                            >
+                              <ClipboardPaste size={13} />
+                              Hent svar
+                            </button>
+                            <button
+                              type="button"
+                              className="jarvis-btn sm"
+                              onClick={() => void hoppOverSteg(steg.nummer)}
+                            >
+                              <SkipForward size={13} />
+                              Hopp over
+                            </button>
+                            <button
+                              type="button"
+                              className="jarvis-btn sm"
+                              onClick={() =>
+                                setOmkjoringModal({
+                                  stegNummer: steg.nummer,
+                                  nyttSporsmal: sporsmal,
+                                  nyttSvar: steg.svar ?? '',
+                                })
+                              }
+                            >
+                              <RotateCcw size={13} />
+                              Kjør om herfra
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <div style={{ marginTop: 12 }}>
+              <button type="button" className="jarvis-btn sm" onClick={leggTilSteg}>
+                <Plus size={14} />
+                Legg til steg
+              </button>
+            </div>
+          </section>
+
+          {/* Kort per modell */}
+          <section className="jarvis-cards">
+            {stegListe
+              .filter((s) => s.svar || s.status === 'kopiert')
+              .map((steg) => {
+                const tjeneste = tjenesteMap.get(steg.tjenesteId);
+                const utvidet = Boolean(utvidedeKort[steg.nummer]);
+                const erSyntese = steg.rolle === 'syntese';
+                return (
+                  <article
+                    key={steg.nummer}
+                    className="jarvis-card"
+                    style={{ borderLeftColor: tjeneste?.farge ?? 'var(--j-accent)' }}
+                  >
+                    <div className="jarvis-card-head">
+                      <div className="jarvis-card-title">
+                        <ServiceIcon
+                          ikon={tjeneste?.ikon ?? 'bot'}
+                          farge={tjeneste?.farge}
+                        />
+                        <span>
+                          Steg {steg.nummer}: {tjeneste?.navn ?? steg.tjenesteId} (
+                          {config.roller?.[steg.rolle]?.navn ?? steg.rolle})
+                        </span>
+                      </div>
+                      {steg.tidligereVersjoner && steg.tidligereVersjoner.length > 0 && (
+                        <span className="jarvis-badge">
+                          {steg.tidligereVersjoner.length} arkivert
+                        </span>
+                      )}
+                    </div>
+
+                    {steg.svar ? (
+                      <>
+                        {steg.manglerKjernen ? (
+                          <div className="jarvis-banner warn">
+                            <span>
+                              Mangler «Kjernen»-blokk i svaret. Eldre steg bør ha
+                              Kjernen for å spare plass.
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="jarvis-kjernen-box">
+                            <strong style={{ color: 'var(--j-accent)' }}>
+                              Kjernen:
+                            </strong>
+                            <div>{steg.kjernen}</div>
+                          </div>
+                        )}
+
+                        {erSyntese &&
+                          ((steg.enighet && steg.enighet.length > 0) ||
+                            (steg.uenighet && steg.uenighet.length > 0)) && (
+                            <div className="jarvis-stripe">
+                              {steg.enighet && steg.enighet.length > 0 && (
+                                <span className="jarvis-badge ok">
+                                  Enighet: {steg.enighet.length}
+                                </span>
+                              )}
+                              {steg.uenighet && steg.uenighet.length > 0 && (
+                                <span className="jarvis-badge warn">
+                                  Uenighet: {steg.uenighet.length}
+                                </span>
+                              )}
+                            </div>
+                          )}
+
+                        {erSyntese && (
+                          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                            <button
+                              type="button"
+                              className="jarvis-btn sm primary"
+                              onClick={() => {
+                                const forslag = trekkUtStatusForslag(steg.svar ?? '');
+                                void navigator.clipboard.writeText(forslag);
+                                setInfoMelding('status.md-forslag kopiert til utklippstavlen.');
+                              }}
+                            >
+                              <ClipboardCopy size={13} />
+                              Kopier forslag
+                            </button>
+                            <button
+                              type="button"
+                              className="jarvis-btn sm"
+                              onClick={() => setVisStatusModal(true)}
+                            >
+                              <FileText size={13} />
+                              Åpne status.md
+                            </button>
+                          </div>
+                        )}
+
+                        <div>
+                          <button
+                            type="button"
+                            className="jarvis-btn sm"
+                            onClick={() =>
+                              setUtvidedeKort((prev) => ({
+                                ...prev,
+                                [steg.nummer]: !prev[steg.nummer],
+                              }))
+                            }
+                          >
+                            {utvidet ? 'Skjul hele svaret' : 'Vis hele svaret'}
+                          </button>
+                        </div>
+
+                        {utvidet && <div className="jarvis-pre">{steg.svar}</div>}
+
+                        <div className="jarvis-field">
+                          <label htmlFor={`tenkning-${steg.nummer}`}>
+                            Tenkesammenfatning (valgfritt — lagres lokalt, sendes aldri videre)
+                          </label>
+                          <textarea
+                            id={`tenkning-${steg.nummer}`}
+                            className="jarvis-textarea"
+                            style={{ minHeight: 58 }}
+                            placeholder="Valgfri kort notis om modellens resonnement..."
+                            value={steg.tenkning ?? ''}
+                            onChange={(e) =>
+                              void oppdaterTenkning(steg.nummer, e.target.value)
+                            }
+                          />
+                        </div>
+                      </>
+                    ) : (
+                      <p className="jarvis-hint">
+                        Prompt kopiert. Venter på at du limer inn svaret med «Hent svar».
+                      </p>
+                    )}
+                  </article>
+                );
+              })}
+          </section>
+        </>
+      )}
+
+      {/* Modal: Kuttforslag ved overskridelse */}
+      {kuttModal && (
+        <div className="jarvis-modal-backdrop">
+          <div className="jarvis-modal">
+            <h2 style={{ margin: 0, color: 'var(--j-warn)' }}>
+              Prompten overskrider størrelsesgrensen
+            </h2>
+            <p style={{ margin: 0 }}>
+              Estimert størrelse er{' '}
+              <strong>{kuttModal.resultat.maling.estimerteTokens} tokens</strong>{' '}
+              (grense: {kuttModal.resultat.maling.grense}). Appen kutter aldri
+              automatisk — velg eventuelle kutt du godkjenner:
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {kuttModal.resultat.kuttForslag.map((k) => {
+                const aktiv =
+                  (k.type === 'kutt_status_logg' && kuttModal.valgteKutt.kuttStatusLogg) ||
+                  (k.type === 'komprimer_tidligere_svar' &&
+                    kuttModal.valgteKutt.komprimerAlleSvarTilKjernen) ||
+                  (k.type === 'fjern_vedlegg' && kuttModal.valgteKutt.fjernVedlegg);
+                return (
+                  <label
+                    key={k.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      padding: 8,
+                      background: 'var(--j-bg-card)',
+                      borderRadius: 'var(--j-radius-sm)',
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={Boolean(aktiv)}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setKuttModal((prev) => {
+                          if (!prev) return null;
+                          const neste = { ...prev.valgteKutt };
+                          if (k.type === 'kutt_status_logg') neste.kuttStatusLogg = checked;
+                          if (k.type === 'komprimer_tidligere_svar')
+                            neste.komprimerAlleSvarTilKjernen = checked;
+                          if (k.type === 'fjern_vedlegg') neste.fjernVedlegg = checked;
+                          return { ...prev, valgteKutt: neste };
+                        });
+                      }}
+                    />
+                    <span>
+                      {k.beskrivelse} (sparer ~{k.spartTokens} tokens / {k.spartTegn} tegn)
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                className="jarvis-btn"
+                onClick={() => setKuttModal(null)}
+              >
+                Avbryt
+              </button>
+              <button
+                type="button"
+                className="jarvis-btn primary"
+                onClick={() => {
+                  const nr = kuttModal.stegNummer;
+                  const valg = kuttModal.valgteKutt;
+                  setKuttModal(null);
+                  void utforKopierPrompt(nr, valg);
+                }}
+              >
+                Kopier prompt likevel / med valgte kutt
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Hent svar forhåndsvisning */}
+      {svarModal && (
+        <div className="jarvis-modal-backdrop">
+          <div className="jarvis-modal">
+            <h2 style={{ margin: 0 }}>
+              Forhåndsvisning — svar for steg {svarModal.stegNummer}
+            </h2>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <span className="jarvis-badge">{svarModal.tekst.length} tegn</span>
+              {svarModal.manglerKjernen ? (
+                <span className="jarvis-badge warn">Mangler Kjernen-blokk</span>
+              ) : (
+                <span className="jarvis-badge ok">
+                  <CheckCircle2 size={12} style={{ marginRight: 4, verticalAlign: 'middle' }} />
+                  Kjernen funnet
+                </span>
+              )}
+            </div>
+
+            {svarModal.advarsler.length > 0 && (
+              <div className="jarvis-banner warn">
+                <div>
+                  <strong>Advarsel før lagring:</strong>
+                  <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+                    {svarModal.advarsler.map((a) => (
+                      <li key={a}>{a}</li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            )}
+
+            <div className="jarvis-pre">{svarModal.tekst || '(tom utklippstavle)'}</div>
+
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                className="jarvis-btn"
+                onClick={() => setSvarModal(null)}
+              >
+                Avbryt
+              </button>
+              <button
+                type="button"
+                className={`jarvis-btn ${svarModal.advarsler.length > 0 ? 'warn' : 'primary'}`}
+                onClick={() => void lagreHentetSvar()}
+              >
+                {svarModal.advarsler.length > 0
+                  ? 'Lagre likevel (bekreft)'
+                  : 'Lagre svar'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Kjør om herfra */}
+      {omkjoringModal && (
+        <div className="jarvis-modal-backdrop">
+          <div className="jarvis-modal">
+            <h2 style={{ margin: 0 }}>
+              Kjør om fra steg {omkjoringModal.stegNummer}
+            </h2>
+            <p className="jarvis-hint" style={{ margin: 0 }}>
+              Eksisterende svar i dette og senere steg arkiveres i{' '}
+              <code>arkiv/</code> og slettes aldri.
+            </p>
+            <div className="jarvis-field">
+              <label>Spørsmål</label>
+              <textarea
+                className="jarvis-textarea"
+                value={omkjoringModal.nyttSporsmal}
+                onChange={(e) =>
+                  setOmkjoringModal({
+                    ...omkjoringModal,
+                    nyttSporsmal: e.target.value,
+                  })
+                }
+              />
+            </div>
+            <div className="jarvis-field">
+              <label>Svar i steg {omkjoringModal.stegNummer} (valgfritt å beholde/endre)</label>
+              <textarea
+                className="jarvis-textarea"
+                value={omkjoringModal.nyttSvar}
+                onChange={(e) =>
+                  setOmkjoringModal({
+                    ...omkjoringModal,
+                    nyttSvar: e.target.value,
+                  })
+                }
+              />
+            </div>
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                className="jarvis-btn"
+                onClick={() => setOmkjoringModal(null)}
+              >
+                Avbryt
+              </button>
+              <button
+                type="button"
+                className="jarvis-btn primary"
+                onClick={() => void kjorOmHerfra()}
+              >
+                Arkiver og kjør om
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: status.md */}
+      {visStatusModal && statusMd && (
+        <div className="jarvis-modal-backdrop">
+          <div className="jarvis-modal">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h2 style={{ margin: 0 }}>
+                status.md ({statusMd.versjonId})
+              </h2>
+              <button
+                type="button"
+                className="jarvis-btn sm"
+                onClick={() => {
+                  void navigator.clipboard.writeText(statusMd.innhold);
+                  setInfoMelding('status.md kopiert.');
+                }}
+              >
+                <ClipboardCopy size={13} />
+                Kopier
+              </button>
+            </div>
+            <div className="jarvis-pre" style={{ maxHeight: 420 }}>
+              {statusMd.innhold}
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                className="jarvis-btn"
+                onClick={() => setVisStatusModal(false)}
+              >
+                Lukk
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

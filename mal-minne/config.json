@@ -1,0 +1,96 @@
+{
+  "tjenester": [
+    {
+      "id": "claude",
+      "navn": "Claude",
+      "farge": "#d97706",
+      "ikon": "sparkles",
+      "type": "web",
+      "storrelsesgrense": 16000,
+      "standardUrl": "https://claude.ai/new",
+      "urlPerProsjekt": {
+        "eksempel": "https://claude.ai/new"
+      }
+    },
+    {
+      "id": "gemini",
+      "navn": "Gemini",
+      "farge": "#3b82f6",
+      "ikon": "zap",
+      "type": "web",
+      "storrelsesgrense": 24000,
+      "standardUrl": "https://gemini.google.com/app",
+      "urlPerProsjekt": {
+        "eksempel": "https://gemini.google.com/app"
+      }
+    },
+    {
+      "id": "antigravity",
+      "navn": "Antigravity",
+      "farge": "#38bdf8",
+      "ikon": "terminal",
+      "type": "lokal",
+      "storrelsesgrense": 24000,
+      "prosjektstiPerProsjekt": {
+        "eksempel": "C:\\kode\\eksempel"
+      }
+    },
+    {
+      "id": "chatgpt",
+      "navn": "ChatGPT",
+      "farge": "#10b981",
+      "ikon": "bot",
+      "type": "web",
+      "storrelsesgrense": 16000,
+      "standardUrl": "https://chatgpt.com/"
+    }
+  ],
+  "prosjekter": [
+    {
+      "id": "eksempel",
+      "navn": "Eksempelprosjekt",
+      "mappe": "eksempel",
+      "prosjektsti": "C:\\kode\\eksempel"
+    }
+  ],
+  "roller": {
+    "svarer": { "navn": "Svarer", "beskrivelse": "Gir et selvstendig førsteutkast eller forslag" },
+    "kritiserer": { "navn": "Kritiserer", "beskrivelse": "Finner blokkerende og mindre feil" },
+    "sjekker-prosjekt": { "navn": "Sjekker mot prosjekt", "beskrivelse": "Verifiserer mot lokal kodebase" },
+    "syntese": { "navn": "Syntese", "beskrivelse": "Velger retning og foreslår status.md-oppdatering" },
+    "uavhengig-kontroll": { "navn": "Uavhengig kontroll", "beskrivelse": "Valgfri ekstra kontroll (avslått som standard)" }
+  },
+  "moduser": [
+    {
+      "id": "kontroll",
+      "navn": "Kontroll / programmering (sekvensiell)",
+      "merking": "kontroll",
+      "steg": [
+        { "tjenesteId": "claude", "rolle": "svarer", "kjorer": "forst", "utforelse": "manuell" },
+        { "tjenesteId": "gemini", "rolle": "kritiserer", "kjorer": "etter_forrige", "utforelse": "manuell" },
+        { "tjenesteId": "antigravity", "rolle": "sjekker-prosjekt", "kjorer": "etter_forrige", "utforelse": "manuell" },
+        { "tjenesteId": "claude", "rolle": "syntese", "kjorer": "etter_forrige", "utforelse": "manuell" },
+        { "tjenesteId": "chatgpt", "rolle": "uavhengig-kontroll", "kjorer": "av", "utforelse": "manuell" }
+      ]
+    },
+    {
+      "id": "idemyldring",
+      "navn": "Idémyldring (parallell)",
+      "merking": "idemyldring",
+      "steg": [
+        { "tjenesteId": "claude", "rolle": "svarer", "kjorer": "forst", "utforelse": "manuell" },
+        { "tjenesteId": "gemini", "rolle": "svarer", "kjorer": "samtidig_med_forrige", "utforelse": "manuell" },
+        { "tjenesteId": "antigravity", "rolle": "sjekker-prosjekt", "kjorer": "etter_forrige", "utforelse": "manuell" },
+        { "tjenesteId": "claude", "rolle": "syntese", "kjorer": "etter_forrige", "utforelse": "manuell" }
+      ]
+    },
+    {
+      "id": "egen",
+      "navn": "Egen",
+      "merking": "egen",
+      "steg": [
+        { "tjenesteId": "claude", "rolle": "svarer", "kjorer": "forst", "utforelse": "manuell" }
+      ]
+    }
+  ]
+}
