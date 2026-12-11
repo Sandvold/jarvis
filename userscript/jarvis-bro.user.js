@@ -22,7 +22,7 @@
 (function () {
   'use strict';
 
-  const VERSJON = '1.0.4';
+  const VERSJON = '1.0.5';
 
   /** Hvilke nettsteder hver tjeneste hører til. Jarvis får aldri åpne andre adresser. */
   const TILLATTE = {
@@ -343,7 +343,7 @@
           .filter(synlig)
           .map(kort)
           .slice(-10);
-        const diag = ' skjult=' + document.hidden + ' skygger=' + (roter().length - 1) + ' iframes=' + document.querySelectorAll('iframe').length + ' tekst=' + (document.body ? document.body.innerText.length : 0);
+        const diag = ' skjult=' + document.hidden + ' skygger=' + (roter().length - 1) + ' iframes=' + JSON.stringify(Array.from(document.querySelectorAll('iframe')).map((f) => (f.src || f.getAttribute('src') || '(uten src)').slice(0, 120))) + ' ramme=' + (window.top === window ? 'topp' : 'iframe') + ' tekst=' + (document.body ? document.body.innerText.length : 0);
         return ' [Sidekart ' + location.pathname + diag + ' felt=' + JSON.stringify(felt) + ' knapper=' + JSON.stringify(knapper) + ']';
       } catch {
         return '';
