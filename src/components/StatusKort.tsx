@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { harEndringer, linjeDiff } from '../core/linjediff';
+import { harEndringer, linjeDiff, type DiffLinje } from '../core/linjediff';
 import { parseStatusSeksjoner } from '../core/statusSeksjoner';
 
 type Visning = 'kort' | 'endringer' | 'rå';
@@ -67,19 +67,27 @@ export function StatusKort({ innhold, forrige }: Props) {
         ) : !endret ? (
           <p className="jarvis-hint">Ingen endringer siden forrige hentede versjon.</p>
         ) : (
-          <div className="jarvis-pre jarvis-diff">
-            {diff
-              .filter((d, i) => d.type !== 'lik' || diff.slice(Math.max(0, i - 1), i + 2).some((x) => x.type !== 'lik'))
-              .map((d, i) => (
-                <div key={i} className={`jarvis-diff-linje ${d.type}`}>
-                  <span aria-hidden="true">{d.type === 'ny' ? '+' : d.type === 'fjernet' ? '−' : ' '}</span>
-                  {d.tekst || ' '}
-                </div>
-              ))}
-          </div>
+          <DiffVisning diff={diff} ingenEndringer="Ingen endringer siden forrige hentede versjon." />
         ))}
 
       {visning === 'rå' && <div className="jarvis-pre">{innhold}</div>}
+    </div>
+  );
+}
+
+/** Linjediff med litt kontekst rundt endringene. */
+export function DiffVisning({ diff, ingenEndringer }: { diff: DiffLinje[]; ingenEndringer: string }) {
+  if (!harEndringer(diff)) return <p className="jarvis-hint">{ingenEndringer}</p>;
+  return (
+    <div className="jarvis-pre jarvis-diff">
+      {diff
+        .filter((d, i) => d.type !== 'lik' || diff.slice(Math.max(0, i - 1), i + 2).some((x) => x.type !== 'lik'))
+        .map((d, i) => (
+          <div key={i} className={`jarvis-diff-linje ${d.type}`}>
+            <span aria-hidden="true">{d.type === 'ny' ? '+' : d.type === 'fjernet' ? '−' : ' '}</span>
+            {d.tekst || ' '}
+          </div>
+        ))}
     </div>
   );
 }

@@ -21,7 +21,8 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ServiceIcon } from './components/ServiceIcon';
-import { StatusKort } from './components/StatusKort';
+import { StatusKort, DiffVisning } from './components/StatusKort';
+import { linjeDiff } from './core/linjediff';
 import { validerUtklippstavle } from './core/clipboardValidator';
 import { lagOpprettUrl, lagRedigerUrl, STANDARD_KILDE } from './core/dataKilde';
 import {
@@ -153,6 +154,7 @@ export default function App() {
   const [prosjektId, setProsjektId] = useState<string>('');
   const [modusId, setModusId] = useState<string>('');
   const [statusMd, setStatusMd] = useState<StatusMdData | null>(null);
+  const [visForslagDiff, setVisForslagDiff] = useState<Record<number, boolean>>({});
 
   const [sporsmal, setSporsmal] = useState<string>('');
   const [vedlegg, setVedlegg] = useState<Vedlegg[]>([]);
@@ -1676,7 +1678,28 @@ export default function App() {
                               <FileText size={13} />
                               Åpne status.md
                             </button>
+                            {statusMd && (
+                              <button
+                                type="button"
+                                className="jarvis-btn sm"
+                                onClick={() =>
+                                  setVisForslagDiff((prev) => ({
+                                    ...prev,
+                                    [steg.nummer]: !prev[steg.nummer],
+                                  }))
+                                }
+                              >
+                                {visForslagDiff[steg.nummer] ? 'Skjul endringer' : 'Vis endringer mot status.md'}
+                              </button>
+                            )}
                           </div>
+                        )}
+
+                        {erSyntese && statusMd && visForslagDiff[steg.nummer] && (
+                          <DiffVisning
+                            diff={linjeDiff(statusMd.innhold, trekkUtStatusForslag(steg.svar ?? ''))}
+                            ingenEndringer="Forslaget er likt gjeldende status.md."
+                          />
                         )}
 
                         <div>
