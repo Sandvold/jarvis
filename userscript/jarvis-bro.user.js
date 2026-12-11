@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Jarvis-bro
 // @namespace    https://sandvold.github.io/jarvis/
-// @version      1.0.1
+// @version      1.0.3
 // @description  Lar Jarvis (sandvold.github.io/jarvis) sende prompter til Claude, Gemini, ChatGPT og Antigravity i dine vanlige innloggede faner, vente på svaret og hente det tilbake. Ingen API, ingen nøkler.
 // @match        https://sandvold.github.io/jarvis/*
 // @match        https://claude.ai/*
@@ -22,7 +22,7 @@
 (function () {
   'use strict';
 
-  const VERSJON = '1.0.1';
+  const VERSJON = '1.0.3';
 
   /** Hvilke nettsteder hver tjeneste hører til. Jarvis får aldri åpne andre adresser. */
   const TILLATTE = {
@@ -250,19 +250,19 @@
           }
           felt = await vent(() => finnInput(S), 60000, MANGLER_FELT);
         }
-        await pause(800); // la siden bli ferdig satt opp
+        await ventStabilt(S); // skrivefeltet finnes, er uendret en stund, og siden er ferdig lastet
 
-        const antallFor = finnSvarElementer(S).length;
+        const ctx = lagKontekst(S, oppdrag.prompt);
         rapport('skriver_inn');
-        await settInnTekst(felt, oppdrag.prompt, S);
+        const skrevetI = await settInnTekst(S, oppdrag.prompt);
         const knapp = await vent(() => finnAktivSendeknapp(S), 10000, null);
         if (knapp) knapp.click();
-        else trykkEnter(felt);
+        else trykkEnter(skrevetI);
         rapport('sendt');
 
         // Vent til tjenesten har begynt å svare
         await vent(
-          () => finnStopp(S) || finnSvarElementer(S).length > antallFor,
+          () => finnStopp(S) || svarKandidater(S, ctx, skrevetI).length > 0,
           90000,
           'Tjenesten begynte aldri å svare.',
         );
@@ -281,7 +281,8 @@
           }
           if (Date.now() > frist) throw new Error('Svaret tok for lang tid.');
 
-          const el = sisteSvar(S, antallFor);
+          const kandidater = svarKandidater(S, ctx, skrevetI);
+          const el = kandidater[kandidater.length - 1] || null;
           const tekst = el ? htmlTilMarkdown(el) : '';
           const stopper = Boolean(finnStopp(S));
           if (stopper) sattStopp = true;
@@ -305,7 +306,43 @@
         if (INNSTILLINGER.lukkFaneEtterSvar) setTimeout(() => window.close(), 2500);
       } catch (e) {
         logg('feil', e);
-        rapport('feil', { melding: String((e && e.message) || e) });
+        const melding = String((e && e.message) || e);
+        rapport('feil', { melding: melding.startsWith('Avbrutt') ? melding : melding + kartlegg() });
+      }
+    }
+
+    // Kort beskrivelse av hva som finnes på siden. Legges ved feilmeldinger, så velgerne kan rettes uten gjetting.
+    function kartlegg() {
+      try {
+        const kort = (el) => {
+          const r = [el.tagName.toLowerCase()];
+          ['role', 'aria-label', 'placeholder', 'data-testid', 'type'].forEach((a) => {
+            const v = el.getAttribute(a);
+            if (v) r.push(a + '="' + v.slice(0, 40) + '"');
+          });
+          const c = String(el.className && el.className.baseVal !== undefined ? el.className.baseVal : el.className || '')
+            .split(/\s+/)
+            .filter(Boolean)
+            .slice(0, 3)
+            .join('.');
+          if (c) r.push('.' + c);
+          const t = (el.textContent || '').trim().slice(0, 20);
+          if (t && el.tagName === 'BUTTON') r.push('"' + t + '"');
+          return r.join(' ');
+        };
+        const felt = Array.from(
+          document.querySelectorAll('textarea, [contenteditable="true"], [contenteditable=""], input[type="text"]'),
+        )
+          .filter(synlig)
+          .slice(0, 4)
+          .map(kort);
+        const knapper = Array.from(document.querySelectorAll('button, [role="button"]'))
+          .filter(synlig)
+          .map(kort)
+          .slice(-10);
+        return ' [Sidekart ' + location.pathname + ' felt=' + JSON.stringify(felt) + ' knapper=' + JSON.stringify(knapper) + ']';
+      } catch {
+        return '';
       }
     }
 
@@ -353,47 +390,136 @@
       return forste(S.stopp);
     }
 
-    function finnSvarElementer(S) {
+    /**
+     * Finner elementer som kan være svaret. Brukermeldingen din vises ofte med samme klasser som svaret,
+     * og lange prompter vises som forhåndsvisning. Derfor godtas bare elementer som
+     * 1) ikke fantes før vi sendte, 2) ikke inneholder starten av prompten vår, og 3) ikke inneholder skrivefeltet.
+     */
+    function lagKontekst(S, prompt) {
+      const n = normalisert(prompt);
+      const baseline = new Set();
       for (const v of S.svar) {
         try {
-          const liste = Array.from(document.querySelectorAll(v));
-          if (liste.length) return liste;
+          document.querySelectorAll(v).forEach((el) => baseline.add(el));
         } catch {
-          // hopp over
+          // hopp over ugyldig velger
         }
+      }
+      return { snutter: [n.slice(0, 60), n.slice(150, 210)].filter((x) => x.length >= 30), baseline };
+    }
+
+    function lignerPrompten(el, ctx) {
+      const t = normalisert(el.textContent || '');
+      return ctx.snutter.some((snutt) => t.includes(snutt));
+    }
+
+    function svarKandidater(S, ctx, felt) {
+      for (const v of S.svar) {
+        let liste = [];
+        try {
+          liste = Array.from(document.querySelectorAll(v));
+        } catch {
+          continue;
+        }
+        const ok = liste.filter(
+          (el) =>
+            !ctx.baseline.has(el) &&
+            !lignerPrompten(el, ctx) &&
+            !(felt && felt.isConnected && el.contains(felt)),
+        );
+        if (ok.length) return ok;
       }
       return [];
     }
 
-    function sisteSvar(S, antallFor) {
-      const liste = finnSvarElementer(S);
-      if (liste.length <= antallFor && antallFor > 0) return null;
-      return liste[liste.length - 1] || null;
+    // ---- skrive inn ----
+    function normalisert(t) {
+      return (t || '').replace(/\s+/g, '');
     }
 
-    // ---- skrive inn ----
-    async function settInnTekst(felt, tekst, S) {
+    function feltTekst(felt) {
+      return felt.tagName === 'TEXTAREA' || felt.tagName === 'INPUT' ? felt.value : felt.innerText || felt.textContent || '';
+    }
+
+    function tomFelt(felt) {
       felt.focus();
       if (felt.tagName === 'TEXTAREA' || felt.tagName === 'INPUT') {
-        const proto = felt.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-        Object.getOwnPropertyDescriptor(proto, 'value').set.call(felt, tekst);
-        felt.dispatchEvent(new Event('input', { bubbles: true }));
-        felt.dispatchEvent(new Event('change', { bubbles: true }));
+        setVerdi(felt, '');
         return;
       }
-      // contenteditable: først en limhendelse (virker for ProseMirror og Quill), så innsetting som reserve
       try {
         document.execCommand('selectAll');
         document.execCommand('delete');
       } catch {
         // ignorer
       }
-      const dt = new DataTransfer();
-      dt.setData('text/plain', tekst);
-      felt.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
-      if (await vent(() => finnAktivSendeknapp(S), 3000, null)) return;
-      document.execCommand('insertText', false, tekst);
-      await vent(() => finnAktivSendeknapp(S), 5000, null);
+    }
+
+    function setVerdi(felt, tekst) {
+      const proto = felt.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, 'value').set.call(felt, tekst);
+      felt.dispatchEvent(new Event('input', { bubbles: true }));
+      felt.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
+    function prov(felt, tekst, metode) {
+      felt.focus();
+      if (felt.tagName === 'TEXTAREA' || felt.tagName === 'INPUT') {
+        setVerdi(felt, tekst);
+        return;
+      }
+      if (metode === 'lim') {
+        const dt = new DataTransfer();
+        dt.setData('text/plain', tekst);
+        felt.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      } else {
+        document.execCommand('insertText', false, tekst);
+      }
+    }
+
+    /**
+     * Setter inn prompten og kontrollerer at den faktisk havnet i feltet. Nettsider bytter noen ganger ut
+     * skrivefeltet mens de setter seg, så vi henter feltet på nytt og prøver flere ganger.
+     * Claude kan gjøre en lang tekst om til et vedlegg; da er feltet tomt, men Send-knappen blir aktiv.
+     */
+    async function settInnTekst(S, tekst) {
+      const behov = Math.min(40, Math.floor(normalisert(tekst).length * 0.3));
+      const metoder = ['lim', 'sett', 'lim', 'sett', 'lim'];
+      for (let forsok = 0; forsok < metoder.length; forsok += 1) {
+        const felt = finnInput(S);
+        if (!felt) {
+          await pause(1000);
+          continue;
+        }
+        const knappFor = Boolean(finnAktivSendeknapp(S));
+        if (forsok > 0) tomFelt(felt);
+        if (forsok >= 2) felt.click();
+        prov(felt, tekst, metoder[forsok]);
+        await pause(700);
+        const nyttFelt = felt.isConnected ? felt : finnInput(S);
+        const harTekst = nyttFelt && normalisert(feltTekst(nyttFelt)).length >= behov;
+        const knappNaa = Boolean(finnAktivSendeknapp(S));
+        if (harTekst || (knappNaa && !knappFor)) return nyttFelt || felt;
+        logg('innliming mislyktes, forsøk', forsok + 1);
+      }
+      throw new Error('Fikk ikke limt prompten inn i skrivefeltet. Prøv å åpne fanen og se om siden er klar.');
+    }
+
+    async function ventStabilt(S) {
+      let sist = null;
+      let siden = 0;
+      const slutt = Date.now() + 30000;
+      while (Date.now() < slutt) {
+        const f = finnInput(S);
+        if (f && f === sist && f.isConnected) {
+          if (Date.now() - siden >= 1500 && document.readyState === 'complete') return f;
+        } else {
+          sist = f;
+          siden = Date.now();
+        }
+        await pause(250);
+      }
+      return sist;
     }
 
     function trykkEnter(felt) {
