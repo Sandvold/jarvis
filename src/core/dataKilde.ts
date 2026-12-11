@@ -24,6 +24,16 @@ export function lagRawUrl(sti: string, kilde: DataKilde = STANDARD_KILDE): strin
   return `https://raw.githubusercontent.com/${kilde.repo}/${kilde.gren}/${kilde.mappe}/${sikreSti(sti)}`;
 }
 
+/** Adresse som åpner GitHubs editor for en ny fil, med innholdet ferdig utfylt. */
+export function lagOpprettUrl(
+  mappeSti: string,
+  filnavn: string,
+  innhold: string,
+  kilde: DataKilde = STANDARD_KILDE,
+): string {
+  return `https://github.com/${kilde.repo}/new/${kilde.gren}/${kilde.mappe}/${sikreSti(mappeSti)}?filename=${encodeURIComponent(filnavn)}&value=${encodeURIComponent(innhold)}`;
+}
+
 /** Adresse til GitHubs egen redigering av en fil i datamappen. */
 export function lagRedigerUrl(sti: string, kilde: DataKilde = STANDARD_KILDE): string {
   return `https://github.com/${kilde.repo}/edit/${kilde.gren}/${kilde.mappe}/${sikreSti(sti)}`;

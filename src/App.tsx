@@ -17,14 +17,17 @@ import {
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ServiceIcon } from './components/ServiceIcon';
 import { validerUtklippstavle } from './core/clipboardValidator';
-import { lagRedigerUrl } from './core/dataKilde';
+import { lagOpprettUrl, lagRedigerUrl, STANDARD_KILDE } from './core/dataKilde';
 import { lagKjoringMarkdown } from './core/kjoringExport';
 import { lagRepoUrl } from './core/repoLenke';
+import { utenDuplikater } from './core/repoListe';
+import { lagNyStatusTekst } from './core/statusMal';
 import { parseEnighetOgUenighet, parseKjernen } from './core/kjernenParser';
 import { byggPrompt, type KuttValg } from './core/promptBuilder';
 import {
   arkiverStegVersjon,
   harBruktCache,
+  hentGithubRepoer,
   lagKjoringMappeNavn,
   lagreKjoringMeta,
   lagreStegPrompt,
@@ -113,6 +116,7 @@ export default function App() {
     updateServiceWorker,
   } = useRegisterSW();
 
+  const [repoProsjekter, setRepoProsjekter] = useState<Prosjekt[]>([]);
   const [laster, setLaster] = useState(true);
   const [frakoblet, setFrakoblet] = useState(false);
   const [feilmelding, setFeilmelding] = useState<string | null>(null);
@@ -172,7 +176,12 @@ export default function App() {
       ]),
     );
     const maler = await lesRolleMaler(rolleNavn);
-    return { cfg, maler };
+    const brukere = cfg.githubBrukere ?? [STANDARD_KILDE.repo.split('/')[0]];
+    const repoer = utenDuplikater(
+      cfg.prosjekter,
+      (await Promise.all(brukere.map((b) => hentGithubRepoer(b)))).flat(),
+    );
+    return { cfg, maler, repoer };
   }, []);
 
   // Første innlasting fra GitHub: velger siste prosjekt og modus og setter opp stegene
@@ -180,13 +189,14 @@ export default function App() {
     try {
       setFeilmelding(null);
       setLaster(true);
-      const { cfg, maler } = await hentAlt();
+      const { cfg, maler, repoer } = await hentAlt();
       setConfig(cfg);
       setRolleMaler(maler);
+      setRepoProsjekter(repoer);
 
       const lagretProsjekt = localStorage.getItem(LS_PROSJEKT);
       const valgtProsjekt =
-        cfg.prosjekter.find((p) => p.id === lagretProsjekt) ?? cfg.prosjekter[0];
+        [...cfg.prosjekter, ...repoer].find((p) => p.id === lagretProsjekt) ?? cfg.prosjekter[0];
 
       const lagretModus = localStorage.getItem(LS_MODUS);
       const valgtModus =
@@ -215,10 +225,11 @@ export default function App() {
     try {
       setFeilmelding(null);
       setLaster(true);
-      const { cfg, maler } = await hentAlt();
+      const { cfg, maler, repoer } = await hentAlt();
       setConfig(cfg);
       setRolleMaler(maler);
-      const p = cfg.prosjekter.find((x) => x.id === prosjektId);
+      setRepoProsjekter(repoer);
+      const p = [...cfg.prosjekter, ...repoer].find((x) => x.id === prosjektId);
       if (p) setStatusMd(await lesStatusMd(p));
       setFrakoblet(harBruktCache());
       setInfoMelding('Hentet siste versjon fra GitHub.');
@@ -237,8 +248,8 @@ export default function App() {
   }, [lastInnData]);
 
   const aktivtProsjekt: Prosjekt | undefined = useMemo(
-    () => config?.prosjekter.find((p) => p.id === prosjektId),
-    [config, prosjektId],
+    () => [...(config?.prosjekter ?? []), ...repoProsjekter].find((p) => p.id === prosjektId),
+    [config, repoProsjekter, prosjektId],
   );
 
   const aktivModus: Modus | undefined = useMemo(
@@ -255,7 +266,7 @@ export default function App() {
   const byttProsjekt = async (nyId: string) => {
     setProsjektId(nyId);
     localStorage.setItem(LS_PROSJEKT, nyId);
-    const p = config?.prosjekter.find((x) => x.id === nyId);
+    const p = [...(config?.prosjekter ?? []), ...repoProsjekter].find((x) => x.id === nyId);
     if (p) {
       const smd = await lesStatusMd(p);
       setStatusMd(smd);
@@ -635,7 +646,7 @@ export default function App() {
           <img src="./icon.svg" alt="Jarvis" width={32} height={32} />
           <div>
             <h1>JARVIS</h1>
-            <span>Lokalt KI-arbeidsbord · v1</span>
+            <span>KI-arbeidsbord · v1</span>
           </div>
         </div>
         <div className="jarvis-header-actions">
@@ -781,11 +792,22 @@ export default function App() {
                   value={prosjektId}
                   onChange={(e) => void byttProsjekt(e.target.value)}
                 >
-                  {config.prosjekter.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.navn}
-                    </option>
-                  ))}
+                  <optgroup label="Mine prosjekter">
+                    {config.prosjekter.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.navn}
+                      </option>
+                    ))}
+                  </optgroup>
+                  {repoProsjekter.length > 0 && (
+                    <optgroup label="Mine GitHub-repoer">
+                      {repoProsjekter.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.navn}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
                 </select>
               </div>
 
@@ -1468,12 +1490,22 @@ export default function App() {
               <p>
                 <a
                   className="jarvis-btn sm"
-                  href={lagRedigerUrl(statusSti(aktivtProsjekt))}
+                  href={
+                    statusMd.finnes === false
+                      ? lagOpprettUrl(
+                          `prosjekter/${aktivtProsjekt.mappe}`,
+                          'status.md',
+                          lagNyStatusTekst(aktivtProsjekt.navn, new Date().toISOString().slice(0, 10)),
+                        )
+                      : lagRedigerUrl(statusSti(aktivtProsjekt))
+                  }
                   target="_blank"
                   rel="noreferrer noopener"
                 >
                   <ExternalLink size={13} />
-                  Rediger status.md på GitHub
+                  {statusMd.finnes === false
+                    ? 'Opprett status.md på GitHub'
+                    : 'Rediger status.md på GitHub'}
                 </a>{' '}
                 Lim inn forslaget fra syntesen der, og trykk «Last på nytt» her etterpå.
               </p>

@@ -55,6 +55,8 @@ export interface JarvisConfig {
   prosjekter: Prosjekt[];
   moduser: Modus[];
   roller?: Record<string, RolleInfo>;
+  /** GitHub-brukere hvis offentlige repoer vises i prosjektlisten */
+  githubBrukere?: string[];
 }
 
 export type StegStatus =
@@ -104,6 +106,8 @@ export interface StatusMdData {
   hash6: string;
   dato: string;
   versjonId: string;
+  /** false når status.md ikke finnes på GitHub ennå */
+  finnes?: boolean;
 }
 
 export interface StorrelseMaling {

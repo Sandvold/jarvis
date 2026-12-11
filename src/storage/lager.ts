@@ -1,5 +1,7 @@
 import { STANDARD_KILDE, lagRawUrl } from '../core/dataKilde';
 import { lagStatusVersjon } from '../core/hash';
+import { lagRepoProsjekt, parseRepoListe } from '../core/repoListe';
+import { lagManglendeStatusTekst } from '../core/statusMal';
 import type {
   JarvisConfig,
   KjoringMeta,
@@ -137,10 +139,38 @@ export function statusSti(prosjekt: Prosjekt): string {
 
 export async function lesStatusMd(prosjekt: Prosjekt): Promise<StatusMdData> {
   const tekst = await hentTekst(statusSti(prosjekt));
-  const innhold =
-    tekst ??
-    `## Mål\n(Ingen status.md funnet for ${prosjekt.navn})\n\n## Bekreftede beslutninger\n\n## Midlertidige antakelser\n\n## Åpne spørsmål\n\n## Kort logg\n`;
-  return { innhold, ...lagStatusVersjon(innhold) };
+  const innhold = tekst ?? lagManglendeStatusTekst(prosjekt.navn);
+  return { innhold, ...lagStatusVersjon(innhold), finnes: tekst !== null };
+}
+
+/**
+ * Henter en brukers offentlige repoer fra GitHub som prosjekter (private repoer vises ikke
+ * uten innlogging). Feiler stille og bruker sist hentede liste, siden dette bare er en bekvemmelighet.
+ */
+export async function hentGithubRepoer(bruker: string): Promise<Prosjekt[]> {
+  if (!/^[A-Za-z0-9-]+$/.test(bruker)) return [];
+  const nokkel = `repoer/${bruker}`;
+  try {
+    const svar = await fetch(
+      `https://api.github.com/users/${bruker}/repos?per_page=100&sort=pushed`,
+      { headers: { Accept: 'application/vnd.github+json' } },
+    );
+    if (!svar.ok) throw new Error(`GitHub svarte ${svar.status}`);
+    const tekst = await svar.text();
+    try {
+      await skriv(BUTIKK_CACHE, nokkel, tekst);
+    } catch {
+      // cache er bare en bonus
+    }
+    return parseRepoListe(JSON.parse(tekst)).map(lagRepoProsjekt);
+  } catch {
+    try {
+      const cachet = await les(BUTIKK_CACHE, nokkel);
+      return cachet ? parseRepoListe(JSON.parse(cachet)).map(lagRepoProsjekt) : [];
+    } catch {
+      return [];
+    }
+  }
 }
 
 export function lagKjoringMappeNavn(dato = new Date()): string {

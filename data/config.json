@@ -1,4 +1,7 @@
 {
+  "githubBrukere": [
+    "Sandvold"
+  ],
   "tjenester": [
     {
       "id": "claude",

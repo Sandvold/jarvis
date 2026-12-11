@@ -3,9 +3,11 @@ import { validerUtklippstavle } from './clipboardValidator';
 import { hash6, lagStatusVersjon } from './hash';
 import { parseEnighetOgUenighet, parseKjernen } from './kjernenParser';
 import { byggPrompt, trimStatusLogg } from './promptBuilder';
-import { lagRawUrl, lagRedigerUrl } from './dataKilde';
+import { lagOpprettUrl, lagRawUrl, lagRedigerUrl } from './dataKilde';
 import { lagKjoringMarkdown } from './kjoringExport';
 import { lagRepoUrl, normaliserRepo } from './repoLenke';
+import { lagRepoProsjekt, parseRepoListe, utenDuplikater } from './repoListe';
+import { lagNyStatusTekst } from './statusMal';
 import { malStorrelse } from './sizeMeter';
 import type { Modus, Prosjekt, StatusMdData, StegTilstand, Tjeneste } from '../types';
 
@@ -543,5 +545,47 @@ describe('datakilde og eksport', () => {
     expect(md).toContain('## Spørsmål\nHva nå?');
     expect(md).toContain('## Steg 1: Claude, Svarer\nSvar fra Claude.');
     expect(md).not.toContain('Steg 2');
+  });
+});
+
+describe('GitHub-repoer som prosjekter', () => {
+  const svar = [
+    { full_name: 'Sandvold/theo', name: 'theo', default_branch: 'main', fork: false, archived: false },
+    { full_name: 'Sandvold/gammel', name: 'gammel', default_branch: 'main', fork: false, archived: true },
+    { full_name: 'andre/fork', name: 'fork', default_branch: 'main', fork: true, archived: false },
+    { full_name: 'Sandvold/jarvis', name: 'jarvis', default_branch: 'master', fork: false, archived: false },
+    { full_name: 'ugyldig navn', name: 'x', fork: false },
+    null,
+  ];
+
+  it('tar med vanlige repoer og hopper over forks, arkiverte og ugyldige', () => {
+    const r = parseRepoListe(svar);
+    expect(r.map((x) => x.fullName)).toEqual(['Sandvold/theo', 'Sandvold/jarvis']);
+    expect(r[1].gren).toBe('master');
+    expect(parseRepoListe({ message: 'rate limit' })).toEqual([]);
+  });
+
+  it('lager prosjekt med repo, gren og mappe', () => {
+    expect(lagRepoProsjekt(parseRepoListe(svar)[0])).toEqual({
+      id: 'repo:Sandvold/theo',
+      navn: 'theo',
+      mappe: 'theo',
+      repo: 'Sandvold/theo',
+      repoGren: 'main',
+    });
+  });
+
+  it('skjuler repoer som allerede står i config', () => {
+    const egne = [{ id: 'j', navn: 'Jarvis', mappe: 'jarvis', repo: 'sandvold/JARVIS' }];
+    const fraRepo = parseRepoListe(svar).map(lagRepoProsjekt);
+    expect(utenDuplikater(egne, fraRepo).map((p) => p.navn)).toEqual(['theo']);
+  });
+
+  it('lager lenke som oppretter status.md med innhold ferdig utfylt', () => {
+    const url = lagOpprettUrl('prosjekter/theo', 'status.md', '## Mål\nTest');
+    expect(url).toBe(
+      'https://github.com/Sandvold/jarvis/new/main/data/prosjekter/theo?filename=status.md&value=%23%23%20M%C3%A5l%0ATest',
+    );
+    expect(lagNyStatusTekst('theo', '2026-12-11')).toContain('- 2026-12-11: Prosjektet opprettet i Jarvis.');
   });
 });
