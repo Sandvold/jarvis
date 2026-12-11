@@ -564,6 +564,19 @@ export default function App() {
     }
   }, [nesteHandling, utforKopierPrompt, apneHentSvarModal]);
 
+  // Siste steg med svar: vises utvidet i svarkolonnen, og kolonnen ruller dit når et nytt svar kommer
+  const sisteSvarNr = useMemo(() => {
+    const medSvar = stegListe.filter((s) => s.svar);
+    return medSvar.length > 0 ? medSvar[medSvar.length - 1].nummer : null;
+  }, [stegListe]);
+
+  useEffect(() => {
+    if (sisteSvarNr === null) return;
+    document
+      .getElementById(`svar-kort-${sisteSvarNr}`)
+      ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [sisteSvarNr]);
+
   // Hurtigtast Alt+N — virker bare når appvinduet har fokus
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -781,7 +794,8 @@ export default function App() {
       )}
 
       {config && (
-        <>
+        <div className="jarvis-arbeid">
+          <div className="jarvis-venstre">
           <section className="jarvis-panel">
             <div className="jarvis-top-grid">
               <div className="jarvis-field">
@@ -1133,17 +1147,36 @@ export default function App() {
             </div>
           </section>
 
-          {/* Kort per modell */}
+          </div>
+
+          {/* Svar fortløpende til høyre */}
+          <aside className="jarvis-hoyre" aria-label="Svar">
+          <h2 className="jarvis-hoyre-tittel">
+            <FileText size={16} />
+            Svar
+            {sisteSvarNr !== null && (
+              <span className="jarvis-hint">
+                {stegListe.filter((s) => s.svar).length} av {stegListe.length} steg
+              </span>
+            )}
+          </h2>
+          {stegListe.every((s) => !s.svar && s.status !== 'kopiert') && (
+            <p className="jarvis-hint jarvis-tom">
+              Svarene dukker opp her etter hvert som du henter dem fra kjeden. Skriv spørsmålet
+              til venstre, kopier prompten, og trykk «Hent svar» når modellen er ferdig.
+            </p>
+          )}
           <section className="jarvis-cards">
             {stegListe
               .filter((s) => s.svar || s.status === 'kopiert')
               .map((steg) => {
                 const tjeneste = tjenesteMap.get(steg.tjenesteId);
-                const utvidet = Boolean(utvidedeKort[steg.nummer]);
+                const utvidet = utvidedeKort[steg.nummer] ?? steg.nummer === sisteSvarNr;
                 const erSyntese = steg.rolle === 'syntese';
                 return (
                   <article
                     key={steg.nummer}
+                    id={`svar-kort-${steg.nummer}`}
                     className="jarvis-card"
                     style={{ borderLeftColor: tjeneste?.farge ?? 'var(--j-accent)' }}
                   >
@@ -1232,7 +1265,7 @@ export default function App() {
                             onClick={() =>
                               setUtvidedeKort((prev) => ({
                                 ...prev,
-                                [steg.nummer]: !prev[steg.nummer],
+                                [steg.nummer]: !utvidet,
                               }))
                             }
                           >
@@ -1267,7 +1300,8 @@ export default function App() {
                 );
               })}
           </section>
-        </>
+          </aside>
+        </div>
       )}
 
       {/* Modal: Kuttforslag ved overskridelse */}

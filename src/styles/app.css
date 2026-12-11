@@ -22,7 +22,7 @@ textarea {
 }
 
 .jarvis-shell {
-  max-width: 1240px;
+  max-width: 1760px;
   margin: 0 auto;
   padding: 20px 20px 64px;
   display: flex;
@@ -279,9 +279,63 @@ textarea {
 }
 
 .jarvis-cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  display: flex;
+  flex-direction: column;
   gap: 14px;
+}
+
+/* To kolonner: arbeidsflyt til venstre, svar fortløpende til høyre */
+.jarvis-arbeid {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.jarvis-venstre {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
+.jarvis-hoyre {
+  position: sticky;
+  top: 12px;
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-right: 4px;
+  min-width: 0;
+}
+
+.jarvis-hoyre-tittel {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--j-accent);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.jarvis-tom {
+  padding: 14px 16px;
+  border: 1px dashed var(--j-border-strong);
+  border-radius: var(--j-radius);
+}
+
+@media (max-width: 1100px) {
+  .jarvis-arbeid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .jarvis-hoyre {
+    position: static;
+    max-height: none;
+    overflow: visible;
+  }
 }
 
 .jarvis-card {
@@ -337,7 +391,7 @@ textarea {
   font-family: var(--j-font-mono);
   font-size: 0.8rem;
   white-space: pre-wrap;
-  max-height: 280px;
+  max-height: 65vh;
   overflow-y: auto;
 }
 
@@ -382,4 +436,64 @@ textarea {
   border: 1px solid var(--j-border);
   border-radius: 999px;
   font-size: 0.8rem;
+}
+
+/* Kompakte steg-rader (smal venstre kolonne): hvert steg blir ett lite kort */
+.jarvis-venstre .jarvis-table,
+.jarvis-venstre .jarvis-table tbody {
+  display: block;
+}
+
+.jarvis-venstre .jarvis-table thead {
+  display: none;
+}
+
+.jarvis-venstre .jarvis-table tr {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--j-border);
+}
+
+.jarvis-venstre .jarvis-table td {
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.jarvis-venstre .jarvis-table td:nth-child(5),
+.jarvis-venstre .jarvis-table td:nth-child(6) {
+  grid-column: 2 / -1;
+}
+
+.jarvis-venstre .jarvis-table td:nth-child(5) {
+  grid-row: 2;
+}
+
+.jarvis-venstre .jarvis-table td:nth-child(6) {
+  grid-row: 3;
+}
+
+.jarvis-venstre .jarvis-table td:nth-child(6) > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.jarvis-venstre .jarvis-table td:nth-child(7) {
+  grid-column: 1 / -1;
+  grid-row: 4;
+}
+
+.jarvis-venstre .jarvis-table .jarvis-select {
+  width: 100%;
+  padding: 5px 6px;
+  font-size: 0.82rem;
+}
+
+.jarvis-venstre .jarvis-btn.sm {
+  white-space: nowrap;
 }
