@@ -4,9 +4,9 @@ import {
   CheckCircle2,
   ClipboardCopy,
   ClipboardPaste,
+  CloudDownload,
   ExternalLink,
   FileText,
-  FolderOpen,
   Play,
   Plus,
   RefreshCw,
@@ -17,11 +17,14 @@ import {
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ServiceIcon } from './components/ServiceIcon';
 import { validerUtklippstavle } from './core/clipboardValidator';
+import { lagRedigerUrl } from './core/dataKilde';
+import { lagKjoringMarkdown } from './core/kjoringExport';
 import { lagRepoUrl } from './core/repoLenke';
 import { parseEnighetOgUenighet, parseKjernen } from './core/kjernenParser';
 import { byggPrompt, type KuttValg } from './core/promptBuilder';
 import {
   arkiverStegVersjon,
+  harBruktCache,
   lagKjoringMappeNavn,
   lagreKjoringMeta,
   lagreStegPrompt,
@@ -29,13 +32,9 @@ import {
   lesConfig,
   lesRolleMaler,
   lesStatusMd,
-} from './storage/fsStorage';
-import {
-  hentLagretMappeHandtak,
-  lagreMappeHandtak,
-  sjekkMappeTillatelse,
-  type TillatelseStatus,
-} from './storage/idbHandle';
+  ryddGammeltMappehandtak,
+  statusSti,
+} from './storage/lager';
 import type {
   JarvisConfig,
   KjorerTiming,
@@ -76,7 +75,7 @@ const STATUS_TEKST: Record<StegStatus, { label: string; hint: string; cls: strin
   },
   fullfort: {
     label: 'Fullført',
-    hint: 'Lagret i kjøringsmappen.',
+    hint: 'Lagret i nettleseren.',
     cls: 'ok',
   },
   hoppet_over: {
@@ -114,8 +113,8 @@ export default function App() {
     updateServiceWorker,
   } = useRegisterSW();
 
-  const [mappeHandle, setMappeHandle] = useState<FileSystemDirectoryHandle | null>(null);
-  const [tillatelse, setTillatelse] = useState<TillatelseStatus | 'ukjent'>('ukjent');
+  const [laster, setLaster] = useState(true);
+  const [frakoblet, setFrakoblet] = useState(false);
   const [feilmelding, setFeilmelding] = useState<string | null>(null);
   const [infoMelding, setInfoMelding] = useState<string | null>(null);
 
@@ -159,112 +158,83 @@ export default function App() {
 
   const [visStatusModal, setVisStatusModal] = useState(false);
 
-  const stotterFsApi = typeof window !== 'undefined' && 'showDirectoryPicker' in window;
+  const hentAlt = useCallback(async () => {
+    const cfg = await lesConfig();
+    const rolleNavn = Array.from(
+      new Set([
+        ...Object.keys(cfg.roller ?? {}),
+        ...cfg.moduser.flatMap((m) => m.steg.map((s) => s.rolle)),
+        'svarer',
+        'kritiserer',
+        'sjekker-prosjekt',
+        'syntese',
+        'uavhengig-kontroll',
+      ]),
+    );
+    const maler = await lesRolleMaler(rolleNavn);
+    return { cfg, maler };
+  }, []);
 
-  const lastInnDataFraMappe = useCallback(
-    async (handle: FileSystemDirectoryHandle) => {
-      try {
-        setFeilmelding(null);
-        const cfg = await lesConfig(handle);
-        const rolleNavn = Array.from(
-          new Set([
-            ...Object.keys(cfg.roller ?? {}),
-            ...cfg.moduser.flatMap((m) => m.steg.map((s) => s.rolle)),
-            'svarer',
-            'kritiserer',
-            'sjekker-prosjekt',
-            'syntese',
-            'uavhengig-kontroll',
-          ]),
-        );
-        const maler = await lesRolleMaler(handle, rolleNavn);
-        setConfig(cfg);
-        setRolleMaler(maler);
-
-        const lagretProsjekt = localStorage.getItem(LS_PROSJEKT);
-        const valgtProsjekt =
-          cfg.prosjekter.find((p) => p.id === lagretProsjekt) ?? cfg.prosjekter[0];
-
-        const lagretModus = localStorage.getItem(LS_MODUS);
-        const valgtModus =
-          cfg.moduser.find((m) => m.id === lagretModus) ?? cfg.moduser[0];
-
-        if (valgtProsjekt) {
-          setProsjektId(valgtProsjekt.id);
-          const smd = await lesStatusMd(handle, valgtProsjekt);
-          setStatusMd(smd);
-        }
-        if (valgtModus) {
-          setModusId(valgtModus.id);
-          setStegListe(lagStegFraModus(valgtModus));
-        }
-      } catch (err) {
-        setFeilmelding(
-          err instanceof Error ? err.message : 'Kunne ikke lese datamappen.',
-        );
-      }
-    },
-    [],
-  );
-
-  // Last lagret mappehåndtak fra IndexedDB ved oppstart
-  useEffect(() => {
-    let aktiv = true;
-    (async () => {
-      try {
-        const lagret = await hentLagretMappeHandtak();
-        if (!aktiv || !lagret) return;
-        setMappeHandle(lagret);
-        const status = await sjekkMappeTillatelse(lagret, false);
-        if (!aktiv) return;
-        setTillatelse(status);
-        if (status === 'granted') {
-          await lastInnDataFraMappe(lagret);
-        }
-      } catch {
-        // Ignorer IndexedDB-feil ved første oppstart
-      }
-    })();
-    return () => {
-      aktiv = false;
-    };
-  }, [lastInnDataFraMappe]);
-
-  const velgMappe = async () => {
-    if (!stotterFsApi) {
-      setFeilmelding(
-        'Nettleseren støtter ikke File System Access API. Bruk Chrome eller Edge på Windows.',
-      );
-      return;
-    }
+  // Første innlasting fra GitHub: velger siste prosjekt og modus og setter opp stegene
+  const lastInnData = useCallback(async () => {
     try {
-      const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
-      await lagreMappeHandtak(handle);
-      setMappeHandle(handle);
-      setTillatelse('granted');
-      await lastInnDataFraMappe(handle);
+      setFeilmelding(null);
+      setLaster(true);
+      const { cfg, maler } = await hentAlt();
+      setConfig(cfg);
+      setRolleMaler(maler);
+
+      const lagretProsjekt = localStorage.getItem(LS_PROSJEKT);
+      const valgtProsjekt =
+        cfg.prosjekter.find((p) => p.id === lagretProsjekt) ?? cfg.prosjekter[0];
+
+      const lagretModus = localStorage.getItem(LS_MODUS);
+      const valgtModus =
+        cfg.moduser.find((m) => m.id === lagretModus) ?? cfg.moduser[0];
+
+      if (valgtProsjekt) {
+        setProsjektId(valgtProsjekt.id);
+        setStatusMd(await lesStatusMd(valgtProsjekt));
+      }
+      if (valgtModus) {
+        setModusId(valgtModus.id);
+        setStegListe(lagStegFraModus(valgtModus));
+      }
+      setFrakoblet(harBruktCache());
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
-      setFeilmelding('Kunne ikke åpne valgt mappe.');
+      setFeilmelding(
+        err instanceof Error ? err.message : 'Kunne ikke hente data fra GitHub.',
+      );
+    } finally {
+      setLaster(false);
+    }
+  }, [hentAlt]);
+
+  // Henter config, maler og status.md på nytt uten å røre kjøringen som pågår
+  const lastPaNytt = async () => {
+    try {
+      setFeilmelding(null);
+      setLaster(true);
+      const { cfg, maler } = await hentAlt();
+      setConfig(cfg);
+      setRolleMaler(maler);
+      const p = cfg.prosjekter.find((x) => x.id === prosjektId);
+      if (p) setStatusMd(await lesStatusMd(p));
+      setFrakoblet(harBruktCache());
+      setInfoMelding('Hentet siste versjon fra GitHub.');
+    } catch (err) {
+      setFeilmelding(
+        err instanceof Error ? err.message : 'Kunne ikke hente data fra GitHub.',
+      );
+    } finally {
+      setLaster(false);
     }
   };
 
-  const beOmTillatelsePaNytt = async () => {
-    if (!mappeHandle) return;
-    try {
-      const status = await sjekkMappeTillatelse(mappeHandle, true);
-      setTillatelse(status);
-      if (status === 'granted') {
-        await lastInnDataFraMappe(mappeHandle);
-      } else {
-        setFeilmelding(
-          'Tilgang til datamappen ble avslått. Klikk «Gi tilgang» eller velg mappen på nytt.',
-        );
-      }
-    } catch {
-      setFeilmelding('Tillatelse til datamappen utløp eller ble avslått.');
-    }
-  };
+  useEffect(() => {
+    ryddGammeltMappehandtak();
+    void lastInnData();
+  }, [lastInnData]);
 
   const aktivtProsjekt: Prosjekt | undefined = useMemo(
     () => config?.prosjekter.find((p) => p.id === prosjektId),
@@ -286,8 +256,8 @@ export default function App() {
     setProsjektId(nyId);
     localStorage.setItem(LS_PROSJEKT, nyId);
     const p = config?.prosjekter.find((x) => x.id === nyId);
-    if (p && mappeHandle) {
-      const smd = await lesStatusMd(mappeHandle, p);
+    if (p) {
+      const smd = await lesStatusMd(p);
       setStatusMd(smd);
     }
   };
@@ -303,6 +273,21 @@ export default function App() {
     }
   };
 
+  const kopierKjoring = async () => {
+    if (!aktivtProsjekt || !aktivModus || !statusMd) return;
+    const tekst = lagKjoringMarkdown({
+      prosjektNavn: aktivtProsjekt.navn,
+      modusNavn: aktivModus.navn,
+      statusVersjon: statusMd.versjonId,
+      sporsmal,
+      steg: stegListe,
+      tjenesteNavn: (id) => tjenesteMap.get(id)?.navn ?? id,
+      rolleNavn: (rolle) => config?.roller?.[rolle]?.navn ?? rolle,
+    });
+    await navigator.clipboard.writeText(tekst);
+    setInfoMelding('Hele kjøringen er kopiert som markdown.');
+  };
+
   const startNyKjoring = () => {
     if (aktivModus) {
       setStegListe(lagStegFraModus(aktivModus));
@@ -314,7 +299,7 @@ export default function App() {
 
   const lagreMetaTilDisk = useCallback(
     async (oppdaterteSteg: StegTilstand[]) => {
-      if (!mappeHandle || !aktivtProsjekt || !aktivModus || !statusMd) return;
+      if (!aktivtProsjekt || !aktivModus || !statusMd) return;
       const meta: KjoringMeta = {
         id: kjoringId,
         prosjektId: aktivtProsjekt.id,
@@ -334,9 +319,9 @@ export default function App() {
           tidspunktSvar: s.tidspunktSvar,
         })),
       };
-      await lagreKjoringMeta(mappeHandle, aktivtProsjekt, kjoringId, meta);
+      await lagreKjoringMeta(aktivtProsjekt, kjoringId, meta);
     },
-    [mappeHandle, aktivtProsjekt, aktivModus, statusMd, kjoringId, sporsmal, kjoringOpprettet],
+    [aktivtProsjekt, aktivModus, statusMd, kjoringId, sporsmal, kjoringOpprettet],
   );
 
   const byggForSteg = useCallback(
@@ -368,7 +353,7 @@ export default function App() {
   const utforKopierPrompt = useCallback(
     async (stegNummer: number, kuttValg?: KuttValg) => {
       const steg = stegListe.find((s) => s.nummer === stegNummer);
-      if (!steg || !mappeHandle || !aktivtProsjekt) return;
+      if (!steg || !aktivtProsjekt) return;
       const res = byggForSteg(steg, kuttValg);
       if (!res) return;
 
@@ -383,7 +368,6 @@ export default function App() {
 
       await navigator.clipboard.writeText(res.prompt);
       await lagreStegPrompt(
-        mappeHandle,
         aktivtProsjekt,
         kjoringId,
         stegNummer,
@@ -412,7 +396,7 @@ export default function App() {
         `Prompt for steg ${stegNummer} kopiert til utklippstavlen og lagret.${manglerTekst}`,
       );
     },
-    [stegListe, mappeHandle, aktivtProsjekt, byggForSteg, kjoringId, lagreMetaTilDisk],
+    [stegListe, aktivtProsjekt, byggForSteg, kjoringId, lagreMetaTilDisk],
   );
 
   const apneHentSvarModal = useCallback(async (stegNummer: number) => {
@@ -435,9 +419,9 @@ export default function App() {
   }, []);
 
   const lagreHentetSvar = async () => {
-    if (!svarModal || !mappeHandle || !aktivtProsjekt) return;
+    if (!svarModal || !aktivtProsjekt) return;
     const { stegNummer, tekst, kjernen, manglerKjernen } = svarModal;
-    await lagreStegSvar(mappeHandle, aktivtProsjekt, kjoringId, stegNummer, tekst);
+    await lagreStegSvar(aktivtProsjekt, kjoringId, stegNummer, tekst);
 
     const { enighet, uenighet } = parseEnighetOgUenighet(tekst);
     const na = new Date().toISOString();
@@ -472,7 +456,7 @@ export default function App() {
   };
 
   const kjorOmHerfra = async () => {
-    if (!omkjoringModal || !mappeHandle || !aktivtProsjekt) return;
+    if (!omkjoringModal || !aktivtProsjekt) return;
     const { stegNummer, nyttSporsmal, nyttSvar } = omkjoringModal;
     setSporsmal(nyttSporsmal);
 
@@ -496,7 +480,6 @@ export default function App() {
           : null;
       if (gammelVersjon) {
         await arkiverStegVersjon(
-          mappeHandle,
           aktivtProsjekt,
           kjoringId,
           s,
@@ -510,7 +493,6 @@ export default function App() {
       if (s.nummer === stegNummer && nyttSvar.trim()) {
         const kRes = parseKjernen(nyttSvar);
         await lagreStegSvar(
-          mappeHandle,
           aktivtProsjekt,
           kjoringId,
           s.nummer,
@@ -621,9 +603,8 @@ export default function App() {
       prev.map((s) => (s.nummer === nummer ? { ...s, tenkning: tekst } : s)),
     );
     const steg = stegListe.find((s) => s.nummer === nummer);
-    if (mappeHandle && aktivtProsjekt && steg?.svar) {
+    if (aktivtProsjekt && steg?.svar) {
       await lagreStegSvar(
-        mappeHandle,
         aktivtProsjekt,
         kjoringId,
         nummer,
@@ -694,9 +675,24 @@ export default function App() {
             <RefreshCw size={15} />
             Ny kjøring
           </button>
-          <button type="button" className="jarvis-btn" onClick={velgMappe}>
-            <FolderOpen size={15} />
-            {mappeHandle ? mappeHandle.name : 'Velg datamappe'}
+          <button
+            type="button"
+            className="jarvis-btn"
+            onClick={() => void kopierKjoring()}
+            title="Kopierer spørsmålet og alle svar som markdown"
+          >
+            <ClipboardCopy size={15} />
+            Kopier kjøring
+          </button>
+          <button
+            type="button"
+            className="jarvis-btn"
+            onClick={() => void lastPaNytt()}
+            disabled={laster}
+            title="Henter config, maler og status.md på nytt fra GitHub"
+          >
+            <CloudDownload size={15} />
+            Last på nytt
           </button>
         </div>
       </header>
@@ -745,60 +741,35 @@ export default function App() {
         </div>
       )}
 
-      {/* Mappe / tillatelse mangler */}
-      {(!mappeHandle || tillatelse !== 'granted') && (
+      {/* Henting fra GitHub */}
+      {!config && (
         <section className="jarvis-panel">
           <h2>
-            <FolderOpen size={18} />
-            Koble til datamappen
+            <CloudDownload size={18} />
+            {laster ? 'Henter data fra GitHub …' : 'Fikk ikke hentet data'}
           </h2>
-          {!stotterFsApi ? (
-            <p>
-              Denne nettleseren støtter ikke File System Access API. Åpne Jarvis i
-              Chrome eller Edge på Windows.
-            </p>
-          ) : mappeHandle && tillatelse !== 'granted' ? (
+          {!laster && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <p>
-                Tillatelsen til mappen <strong>{mappeHandle.name}</strong> har
-                utløpt eller ble ikke gitt ennå.
-              </p>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button
-                  type="button"
-                  className="jarvis-btn primary"
-                  onClick={beOmTillatelsePaNytt}
-                >
-                  Gi tilgang til {mappeHandle.name}
-                </button>
-                <button type="button" className="jarvis-btn" onClick={velgMappe}>
-                  Velg annen mappe
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <p>
-                Velg mappen <code>data</code> i din lokale klone av{' '}
-                <code>Sandvold/jarvis</code> (den inneholder <code>config.json</code>,{' '}
-                <code>prompts/</code> og <code>prosjekter/</code>).
-              </p>
-              <button
-                type="button"
-                className="jarvis-btn primary"
-                style={{ width: 'fit-content' }}
-                onClick={velgMappe}
-              >
-                <FolderOpen size={16} />
-                Velg datamappe
+              <p>Sjekk nettforbindelsen og prøv igjen.</p>
+              <button type="button" className="jarvis-btn primary" onClick={() => void lastInnData()}>
+                <RefreshCw size={16} />
+                Prøv igjen
               </button>
             </div>
           )}
         </section>
       )}
 
-      {/* Hovedarbeidsbord */}
-      {config && tillatelse === 'granted' && (
+      {frakoblet && (
+        <section className="jarvis-panel">
+          <p>
+            <AlertTriangle size={14} /> Viser sist hentede versjon fra GitHub, siden nettet ikke
+            svarte. Trykk «Last på nytt» når du er tilkoblet igjen.
+          </p>
+        </section>
+      )}
+
+      {config && (
         <>
           <section className="jarvis-panel">
             <div className="jarvis-top-grid">
@@ -1251,7 +1222,7 @@ export default function App() {
 
                         <div className="jarvis-field">
                           <label htmlFor={`tenkning-${steg.nummer}`}>
-                            Tenkesammenfatning (valgfritt — lagres lokalt, sendes aldri videre)
+                            Tenkesammenfatning (valgfritt — lagres i nettleseren, sendes aldri videre)
                           </label>
                           <textarea
                             id={`tenkning-${steg.nummer}`}
@@ -1493,6 +1464,20 @@ export default function App() {
             <div className="jarvis-pre" style={{ maxHeight: 420 }}>
               {statusMd.innhold}
             </div>
+            {aktivtProsjekt && (
+              <p>
+                <a
+                  className="jarvis-btn sm"
+                  href={lagRedigerUrl(statusSti(aktivtProsjekt))}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                >
+                  <ExternalLink size={13} />
+                  Rediger status.md på GitHub
+                </a>{' '}
+                Lim inn forslaget fra syntesen der, og trykk «Last på nytt» her etterpå.
+              </p>
+            )}
             <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
               <button
                 type="button"

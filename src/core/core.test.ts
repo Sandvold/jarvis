@@ -3,6 +3,8 @@ import { validerUtklippstavle } from './clipboardValidator';
 import { hash6, lagStatusVersjon } from './hash';
 import { parseEnighetOgUenighet, parseKjernen } from './kjernenParser';
 import { byggPrompt, trimStatusLogg } from './promptBuilder';
+import { lagRawUrl, lagRedigerUrl } from './dataKilde';
+import { lagKjoringMarkdown } from './kjoringExport';
 import { lagRepoUrl, normaliserRepo } from './repoLenke';
 import { malStorrelse } from './sizeMeter';
 import type { Modus, Prosjekt, StatusMdData, StegTilstand, Tjeneste } from '../types';
@@ -485,5 +487,61 @@ describe('repo-lenke per prosjekt', () => {
     const lokal = bygg(antigravity);
     expect(lokal).toContain('[Repo: https://github.com/Sandvold/jarvis (gren: main). Hent eller oppdater repoet selv (git clone/pull) og les filene der. Ikke lim inn kode.]');
     expect(lokal).not.toContain('raw.githubusercontent.com');
+  });
+});
+
+describe('datakilde og eksport', () => {
+  it('lager rå-adresser og redigeringsadresser for filer i data/', () => {
+    expect(lagRawUrl('config.json')).toBe(
+      'https://raw.githubusercontent.com/Sandvold/jarvis/main/data/config.json',
+    );
+    expect(lagRawUrl('prosjekter/ideer/status.md')).toBe(
+      'https://raw.githubusercontent.com/Sandvold/jarvis/main/data/prosjekter/ideer/status.md',
+    );
+    expect(lagRedigerUrl('prosjekter/ideer/status.md')).toBe(
+      'https://github.com/Sandvold/jarvis/edit/main/data/prosjekter/ideer/status.md',
+    );
+  });
+
+  it('koder spesialtegn og avviser stier som går ut av mappen', () => {
+    expect(lagRawUrl('prosjekter/min idé/status.md')).toContain('min%20id%C3%A9');
+    expect(() => lagRawUrl('../config.json')).toThrow();
+    expect(() => lagRawUrl('prosjekter/../../x')).toThrow();
+    expect(() => lagRawUrl('')).toThrow();
+  });
+
+  it('eksporterer kjøringen som markdown og hopper over steg uten svar', () => {
+    const steg: StegTilstand[] = [
+      {
+        nummer: 1,
+        tjenesteId: 'claude',
+        rolle: 'svarer',
+        kjorer: 'forst',
+        utforelse: 'manuell',
+        status: 'fullfort',
+        svar: 'Svar fra Claude.',
+      },
+      {
+        nummer: 2,
+        tjenesteId: 'gemini',
+        rolle: 'kritiserer',
+        kjorer: 'etter_forrige',
+        utforelse: 'manuell',
+        status: 'ikke_startet',
+      },
+    ];
+    const md = lagKjoringMarkdown({
+      prosjektNavn: 'Nye ideer',
+      modusNavn: 'Idémyldring',
+      statusVersjon: '2026-12-11-abc123',
+      sporsmal: 'Hva nå?',
+      steg,
+      tjenesteNavn: (id) => (id === 'claude' ? 'Claude' : id),
+      rolleNavn: (r) => (r === 'svarer' ? 'Svarer' : r),
+    });
+    expect(md).toContain('# Kjøring: Nye ideer, Idémyldring');
+    expect(md).toContain('## Spørsmål\nHva nå?');
+    expect(md).toContain('## Steg 1: Claude, Svarer\nSvar fra Claude.');
+    expect(md).not.toContain('Steg 2');
   });
 });
