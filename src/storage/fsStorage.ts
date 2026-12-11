@@ -50,7 +50,7 @@ export async function lesConfig(
   const tekst = await lesTekstFil(rot, 'config.json');
   if (!tekst) {
     throw new Error(
-      'Fant ikke config.json i den valgte mappen. Velg rotmappen til jarvis-minne.',
+      'Fant ikke config.json i den valgte mappen. Velg mappen «data» i din lokale klone av jarvis.',
     );
   }
   const parsed = JSON.parse(tekst) as JarvisConfig;

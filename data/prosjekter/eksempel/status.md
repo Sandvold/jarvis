@@ -11,4 +11,4 @@ Bygge og vedlikeholde eksempelprosjektet med enkel, pålitelig arkitektur.
 - Hvilke ekstra roller trengs etter første uke i bruk?
 
 ## Kort logg
-- 2026-12-11: Prosjekt opprettet i jarvis-minne.
+- 2026-12-11: Eksempelprosjekt opprettet.

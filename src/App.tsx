@@ -750,7 +750,7 @@ export default function App() {
         <section className="jarvis-panel">
           <h2>
             <FolderOpen size={18} />
-            Koble til lokal datamappe (jarvis-minne)
+            Koble til datamappen
           </h2>
           {!stotterFsApi ? (
             <p>
@@ -779,8 +779,8 @@ export default function App() {
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <p>
-                Velg den lokale klonen av ditt private <code>jarvis-minne</code>
-                -repo (som inneholder <code>config.json</code>,{' '}
+                Velg mappen <code>data</code> i din lokale klone av{' '}
+                <code>Sandvold/jarvis</code> (den inneholder <code>config.json</code>,{' '}
                 <code>prompts/</code> og <code>prosjekter/</code>).
               </p>
               <button
