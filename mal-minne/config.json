@@ -49,6 +49,12 @@
       "mappe": "eksempel",
       "repo": "Sandvold/jarvis",
       "repoGren": "main"
+    },
+    {
+      "id": "ideer",
+      "navn": "Nye ideer",
+      "mappe": "ideer",
+      "repo": "Sandvold/ideer"
     }
   ],
   "roller": {
