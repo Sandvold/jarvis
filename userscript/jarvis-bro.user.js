@@ -1,13 +1,14 @@
 // ==UserScript==
 // @name         Jarvis-bro
 // @namespace    https://sandvold.github.io/jarvis/
-// @version      1.0.4
+// @version      1.0.6
 // @description  Lar Jarvis (sandvold.github.io/jarvis) sende prompter til Claude, Gemini, ChatGPT og Antigravity i dine vanlige innloggede faner, vente på svaret og hente det tilbake. Ingen API, ingen nøkler.
 // @match        https://sandvold.github.io/jarvis/*
 // @match        https://claude.ai/*
 // @match        https://gemini.google.com/*
 // @match        https://chatgpt.com/*
 // @match        https://antigravity.google.com/*
+// @match        https://antigravity.static.usercontent.goog/*
 // @run-at       document-start
 // @grant        GM_setValue
 // @grant        GM_getValue
@@ -22,7 +23,7 @@
 (function () {
   'use strict';
 
-  const VERSJON = '1.0.5';
+  const VERSJON = '1.0.6';
 
   /** Hvilke nettsteder hver tjeneste hører til. Jarvis får aldri åpne andre adresser. */
   const TILLATTE = {
@@ -34,6 +35,8 @@
 
   /** Tjenester som åpnes i forgrunnen, fordi siden ikke tegner seg ordentlig i en bakgrunnsfane. */
   const FORGRUNN = { antigravity: true };
+  /** Antigravity legger selve appen i en iframe på dette domenet. */
+  const RAMMEVERT = 'antigravity.static.usercontent.goog';
 
   const INNSTILLINGER = {
     /** Lukk fanen automatisk når svaret er hentet (chatten ligger fortsatt i kontoen din). */
@@ -94,6 +97,9 @@
     // Antigravity på nett: velgerne er gjetninger til vi har sett siden. Reservefinnerne under tar resten.
     antigravity: {
       input: [
+        '[data-placeholder*="Ask anything"i]',
+        '[aria-label*="Ask anything"i]',
+        '[placeholder*="Ask anything"i]',
         'div[contenteditable="true"][role="textbox"]',
         'textarea',
         'div[contenteditable="true"]',
@@ -130,9 +136,12 @@
 
   if (host === 'sandvold.github.io') {
     jarvisSide();
+  } else if (host === RAMMEVERT) {
+    // Antigravity-appen ligger i en iframe på et eget domene: kjør bare inne i selve rammen.
+    if (window.top !== window) tjenesteSide('antigravity', true);
   } else {
     const id = Object.keys(TILLATTE).find((k) => TILLATTE[k] === host);
-    if (id) tjenesteSide(id);
+    if (id) tjenesteSide(id, false);
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -202,6 +211,7 @@
           GM_deleteValue(nokkel);
           GM_deleteValue('jarvis:oppdrag:' + id);
           GM_deleteValue('jarvis:avbryt:' + id);
+          GM_deleteValue('jarvis:tatt:' + id);
         }, 5000);
       };
       lytter = GM_addValueChangeListener(nokkel, (_navn, _gammel, ny) => {
@@ -218,18 +228,59 @@
   // ---------------------------------------------------------------------------------------------
   // Siden til en tjeneste: skriv inn, send, vent, hent svaret
   // ---------------------------------------------------------------------------------------------
-  function tjenesteSide(tjenesteId) {
-    // Må leses med én gang, før nettsidens egen ruter rekker å skrive om adressen.
-    const treff = location.hash.match(/jarvis=([\w-]+)/);
-    if (!treff) return; // Vanlig bruk av siden: gjør ingenting.
-    const OPPDRAG_ID = treff[1];
+  function tjenesteSide(tjenesteId, iRamme) {
+    let OPPDRAG_ID;
+    let ventPaaRamme = false;
+    if (iRamme) {
+      // Inne i iframen finnes ikke #jarvis=… i adressen. Oppdraget hentes fra toppsiden via lagringen.
+      const r = GM_getValue('jarvis:ramme:' + tjenesteId);
+      if (!r || Date.now() - r.t > 5 * 60 * 1000 || !GM_getValue('jarvis:oppdrag:' + r.id)) return;
+      if (GM_getValue('jarvis:tatt:' + r.id)) return;
+      GM_setValue('jarvis:tatt:' + r.id, Date.now());
+      OPPDRAG_ID = r.id;
+    } else {
+      // Må leses med én gang, før nettsidens egen ruter rekker å skrive om adressen.
+      const treff = location.hash.match(/jarvis=([\w-]+)/);
+      if (!treff) return; // Vanlig bruk av siden: gjør ingenting.
+      OPPDRAG_ID = treff[1];
+      if (tjenesteId === 'antigravity') {
+        GM_setValue('jarvis:ramme:antigravity', { id: OPPDRAG_ID, t: Date.now() });
+        ventPaaRamme = true;
+      }
+    }
     const MANGLER_FELT = 'Fant ikke skrivefeltet. Er du logget inn, og har siden lastet ferdig?';
 
     const start = () => {
       kjor().catch((e) => logg('uventet feil', e));
     };
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
-    else start();
+    const startNar = (f) => {
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', f, { once: true });
+      else f();
+    };
+    if (ventPaaRamme) {
+      // Toppsiden gjør ingenting hvis appen ligger i iframen. Finnes ingen slik iframe, kjøres den som vanlig.
+      startNar(async () => {
+        const harRamme = await vent(
+          () => document.querySelector('iframe[src*="' + RAMMEVERT + '"]'),
+          8000,
+          null,
+        );
+        if (!harRamme) {
+          start();
+          return;
+        }
+        await pause(30000);
+        if (!GM_getValue('jarvis:tatt:' + OPPDRAG_ID)) {
+          GM_setValue('jarvis:status:' + OPPDRAG_ID, {
+            tilstand: 'feil',
+            t: Date.now(),
+            melding: 'Skriptet kjørte ikke inne i Antigravity-iframen (' + RAMMEVERT + '). Er skriptet oppdatert til 1.0.6?',
+          });
+        }
+      });
+    } else {
+      startNar(start);
+    }
 
     async function kjor() {
       const oppdrag = GM_getValue('jarvis:oppdrag:' + OPPDRAG_ID);
