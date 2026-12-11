@@ -163,6 +163,8 @@ export default function App() {
   const [autoStatus, setAutoStatus] = useState<
     Record<number, { tilstand: BroTilstand; tegn?: number; delvis?: string; melding?: string }>
   >({});
+  // Versjonen skriptet har merket siden med, selv om meldingene ikke kommer frem
+  const [broSett, setBroSett] = useState<string | null>(null);
   const stegRef = useRef<StegTilstand[]>([]);
   const autoRef = useRef(new Map<string, { nr: number; sist: number; tilstand: BroTilstand }>());
   const startetManuellRef = useRef(new Set<string>());
@@ -732,7 +734,7 @@ export default function App() {
   // Lytt etter skriptet, og spør til det svarer
   useEffect(() => {
     const lytt = (e: MessageEvent) => {
-      if (e.source !== window || e.origin !== window.location.origin) return;
+      if (e.origin !== window.location.origin) return;
       const h = tolkBroMelding(e.data);
       if (h) broHandlerRef.current(h);
     };
@@ -743,10 +745,10 @@ export default function App() {
 
   useEffect(() => {
     if (utvidelse) return;
-    const t = setInterval(
-      () => window.postMessage(lagPingMelding(), window.location.origin),
-      2000,
-    );
+    const t = setInterval(() => {
+      window.postMessage(lagPingMelding(), window.location.origin);
+      setBroSett(document.documentElement.getAttribute('data-jarvis-bro'));
+    }, 2000);
     return () => clearInterval(t);
   }, [utvidelse]);
 
@@ -948,7 +950,9 @@ export default function App() {
               title="Tampermonkey-skriptet som gjør at Jarvis kan sende prompter og hente svar automatisk. Krever Tampermonkey (eller Violentmonkey)."
             >
               <Zap size={15} />
-              Installer Jarvis-bro
+              {broSett
+                ? `Jarvis-bro v${broSett} svarer ikke – oppdater skriptet`
+                : 'Installer Jarvis-bro'}
             </a>
           )}
           {nesteHandling && (

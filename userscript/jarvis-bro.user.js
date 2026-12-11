@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Jarvis-bro
 // @namespace    https://sandvold.github.io/jarvis/
-// @version      1.0.0
+// @version      1.0.1
 // @description  Lar Jarvis (sandvold.github.io/jarvis) sende prompter til Claude, Gemini, ChatGPT og Antigravity i dine vanlige innloggede faner, vente på svaret og hente det tilbake. Ingen API, ingen nøkler.
 // @match        https://sandvold.github.io/jarvis/*
 // @match        https://claude.ai/*
@@ -22,7 +22,7 @@
 (function () {
   'use strict';
 
-  const VERSJON = '1.0.0';
+  const VERSJON = '1.0.1';
 
   /** Hvilke nettsteder hver tjeneste hører til. Jarvis får aldri åpne andre adresser. */
   const TILLATTE = {
@@ -138,11 +138,19 @@
   function jarvisSide() {
     if (!location.pathname.startsWith('/jarvis')) return;
 
+    // Synlig tegn i selve siden (DOM deles mellom skriptet og siden), slik at appen kan se at skriptet kjører
+    const merk = () => {
+      if (document.documentElement) document.documentElement.setAttribute('data-jarvis-bro', VERSJON);
+    };
+    merk();
+    document.addEventListener('DOMContentLoaded', merk, { once: true });
+
     const tilApp = (data) =>
       window.postMessage(Object.assign({ jarvis: true, fra: 'bro' }, data), location.origin);
 
     window.addEventListener('message', (e) => {
-      if (e.source !== window || e.origin !== location.origin) return;
+      // Ikke sammenlign e.source med window: i Tampermonkeys sandkasse er window en stand-in, og det ville forkastet alt.
+      if (e.origin !== location.origin) return;
       const d = e.data;
       if (!d || d.jarvis !== true || d.fra !== 'app') return;
       if (d.type === 'ping') tilApp({ type: 'hello', versjon: VERSJON, tjenester: Object.keys(TILLATTE) });
