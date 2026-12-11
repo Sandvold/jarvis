@@ -1349,11 +1349,19 @@ export default function App() {
                             <span className={`jarvis-badge ${stInfo.cls}`}>
                               {stInfo.label}
                             </span>
-                            <span className="jarvis-hint">
+                            <span
+                              className={`jarvis-hint${
+                                autoStatus[steg.nummer]?.melding ? ' jarvis-feiltekst' : ''
+                              }`}
+                            >
                               {autoStatus[steg.nummer]
                                 ? `${BRO_TILSTAND_TEKST[autoStatus[steg.nummer].tilstand]}${
                                     autoStatus[steg.nummer].tegn
                                       ? ` (${autoStatus[steg.nummer].tegn} tegn)`
+                                      : ''
+                                  }${
+                                    autoStatus[steg.nummer].melding
+                                      ? `: ${autoStatus[steg.nummer].melding}`
                                       : ''
                                   }`
                                 : stInfo.hint}

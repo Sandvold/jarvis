@@ -507,3 +507,12 @@ textarea {
   border-color: #ef4444;
   color: #fecaca;
 }
+
+.jarvis-feiltekst {
+  display: block;
+  max-height: 9em;
+  overflow-y: auto;
+  user-select: text;
+  word-break: break-word;
+  color: #fecaca;
+}
