@@ -13,7 +13,8 @@
       "standardUrl": "https://claude.ai/new",
       "urlPerProsjekt": {
         "eksempel": "https://claude.ai/new"
-      }
+      },
+      "bro": "claude"
     },
     {
       "id": "gemini",
@@ -25,7 +26,8 @@
       "standardUrl": "https://gemini.google.com/app",
       "urlPerProsjekt": {
         "eksempel": "https://gemini.google.com/app"
-      }
+      },
+      "bro": "gemini"
     },
     {
       "id": "antigravity",
@@ -33,7 +35,9 @@
       "farge": "#38bdf8",
       "ikon": "terminal",
       "type": "lokal",
-      "storrelsesgrense": 24000
+      "storrelsesgrense": 24000,
+      "bro": "antigravity",
+      "standardUrl": "https://antigravity.google.com/u/1/"
     },
     {
       "id": "chatgpt",
@@ -42,7 +46,8 @@
       "ikon": "bot",
       "type": "web",
       "storrelsesgrense": 16000,
-      "standardUrl": "https://chatgpt.com/"
+      "standardUrl": "https://chatgpt.com/",
+      "bro": "chatgpt"
     }
   ],
   "prosjekter": [

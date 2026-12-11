@@ -497,3 +497,13 @@ textarea {
 .jarvis-venstre .jarvis-btn.sm {
   white-space: nowrap;
 }
+
+.jarvis-live {
+  border-color: var(--j-accent);
+  max-height: 55vh;
+}
+
+.jarvis-btn.danger {
+  border-color: #ef4444;
+  color: #fecaca;
+}

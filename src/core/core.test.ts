@@ -7,6 +7,7 @@ import { lagOpprettUrl, lagRawUrl, lagRedigerUrl } from './dataKilde';
 import { lagKjoringMarkdown } from './kjoringExport';
 import { lagRepoUrl, normaliserRepo } from './repoLenke';
 import { lagRepoProsjekt, parseRepoListe, utenDuplikater } from './repoListe';
+import { finnNesteGruppe, lagOppdragId, tolkBroMelding } from './bro';
 import { lagNyStatusTekst } from './statusMal';
 import { malStorrelse } from './sizeMeter';
 import type { Modus, Prosjekt, StatusMdData, StegTilstand, Tjeneste } from '../types';
@@ -587,5 +588,34 @@ describe('GitHub-repoer som prosjekter', () => {
       'https://github.com/Sandvold/jarvis/new/main/data/prosjekter/theo?filename=status.md&value=%23%23%20M%C3%A5l%0ATest',
     );
     expect(lagNyStatusTekst('theo', '2026-12-11')).toContain('- 2026-12-11: Prosjektet opprettet i Jarvis.');
+  });
+});
+
+describe('Jarvis-bro: meldinger og kjede', () => {
+  it('godtar bare riktig formede meldinger fra skriptet', () => {
+    expect(tolkBroMelding(null)).toBeNull();
+    expect(tolkBroMelding({ jarvis: true, fra: 'app', type: 'hello' })).toBeNull();
+    expect(tolkBroMelding({ jarvis: true, fra: 'bro', type: 'hello', versjon: '1.0.0' })).toEqual({
+      type: 'hello',
+      versjon: '1.0.0',
+    });
+    expect(tolkBroMelding({ jarvis: true, fra: 'bro', type: 'status', id: 'a', tilstand: 'hacket' })).toBeNull();
+    const m = tolkBroMelding({ jarvis: true, fra: 'bro', type: 'status', id: 'j-1', tilstand: 'ferdig', tekst: 'Hei' });
+    expect(m).toMatchObject({ type: 'status', id: 'j-1', tilstand: 'ferdig', tekst: 'Hei' });
+  });
+
+  it('lager unike oppdrags-id-er som skriptet godtar', () => {
+    const a = lagOppdragId();
+    expect(a).toMatch(/^[\w-]{4,64}$/);
+    expect(lagOppdragId()).not.toBe(a);
+  });
+
+  it('finner neste gruppe i kjeden og hopper over ferdige og avslåtte steg', () => {
+    const s = (nummer: number, kjorer: string, status = 'ikke_startet') => ({ nummer, kjorer, status });
+    expect(finnNesteGruppe([s(1, 'forst', 'fullfort'), s(2, 'etter_forrige')]).map((x) => x.nummer)).toEqual([2]);
+    expect(
+      finnNesteGruppe([s(1, 'forst'), s(2, 'samtidig_med_forrige'), s(3, 'etter_forrige')]).map((x) => x.nummer),
+    ).toEqual([1, 2]);
+    expect(finnNesteGruppe([s(1, 'forst', 'fullfort'), s(2, 'av'), s(3, 'etter_forrige', 'hoppet_over')])).toEqual([]);
   });
 });

@@ -12,12 +12,26 @@ import {
   RefreshCw,
   RotateCcw,
   SkipForward,
+  Square,
   Trash2,
+  Zap,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ServiceIcon } from './components/ServiceIcon';
 import { validerUtklippstavle } from './core/clipboardValidator';
 import { lagOpprettUrl, lagRedigerUrl, STANDARD_KILDE } from './core/dataKilde';
+import {
+  BRO_INSTALL_URL,
+  BRO_TILSTAND_TEKST,
+  type BroHendelse,
+  type BroTilstand,
+  finnNesteGruppe,
+  lagAvbrytMelding,
+  lagOppdragId,
+  lagOppdragMelding,
+  lagPingMelding,
+  tolkBroMelding,
+} from './core/bro';
 import { lagKjoringMarkdown } from './core/kjoringExport';
 import { lagRepoUrl } from './core/repoLenke';
 import { utenDuplikater } from './core/repoListe';
@@ -100,7 +114,7 @@ function lagStegFraModus(modus: Modus): StegTilstand[] {
 }
 
 function hentTjenesteUrl(tjeneste: Tjeneste | undefined, prosjektId: string): string | undefined {
-  if (!tjeneste || tjeneste.type !== 'web') return undefined;
+  if (!tjeneste || (tjeneste.type !== 'web' && !tjeneste.bro)) return undefined;
   return tjeneste.urlPerProsjekt?.[prosjektId] ?? tjeneste.standardUrl;
 }
 
@@ -139,11 +153,24 @@ export default function App() {
   const [stegListe, setStegListe] = useState<StegTilstand[]>([]);
   const [utvidedeKort, setUtvidedeKort] = useState<Record<number, boolean>>({});
 
+  // Jarvis-bro (Tampermonkey-skriptet som sender prompter og henter svar)
+  const [utvidelse, setUtvidelse] = useState<{ versjon: string } | null>(null);
+  const [kjedeAktiv, setKjedeAktiv] = useState(false);
+  const [autoStatus, setAutoStatus] = useState<
+    Record<number, { tilstand: BroTilstand; tegn?: number; delvis?: string; melding?: string }>
+  >({});
+  const stegRef = useRef<StegTilstand[]>([]);
+  const autoRef = useRef(new Map<string, { nr: number; sist: number; tilstand: BroTilstand }>());
+  const startetManuellRef = useRef(new Set<string>());
+  const broHandlerRef = useRef<(h: BroHendelse) => void>(() => {});
+
   // Modaler
   const [kuttModal, setKuttModal] = useState<{
     stegNummer: number;
     resultat: PromptByggResultat;
     valgteKutt: KuttValg;
+    /** true når steget skulle sendes automatisk via Jarvis-bro */
+    auto?: boolean;
   } | null>(null);
 
   const [svarModal, setSvarModal] = useState<{
@@ -564,6 +591,224 @@ export default function App() {
     }
   }, [nesteHandling, utforKopierPrompt, apneHentSvarModal]);
 
+  // ---- Jarvis-bro: automatisk kjøring via Tampermonkey-skriptet ----
+  useEffect(() => {
+    stegRef.current = stegListe;
+  }, [stegListe]);
+
+  const lagreSvarForSteg = useCallback(
+    async (stegNummer: number, tekst: string) => {
+      if (!aktivtProsjekt) return;
+      await lagreStegSvar(aktivtProsjekt, kjoringId, stegNummer, tekst);
+      const kRes = parseKjernen(tekst);
+      const { enighet, uenighet } = parseEnighetOgUenighet(tekst);
+      const na = new Date().toISOString();
+      const ny = stegRef.current.map((s) =>
+        s.nummer === stegNummer
+          ? {
+              ...s,
+              svar: tekst,
+              kjernen: kRes.kjernen ?? undefined,
+              manglerKjernen: kRes.manglerKjernen,
+              enighet,
+              uenighet,
+              status: 'fullfort' as StegStatus,
+              tidspunktSvar: na,
+            }
+          : s,
+      );
+      stegRef.current = ny;
+      setStegListe(ny);
+      await lagreMetaTilDisk(ny);
+    },
+    [aktivtProsjekt, kjoringId, lagreMetaTilDisk],
+  );
+
+  const startAuto = useCallback(
+    async (stegNummer: number, kuttValg?: KuttValg) => {
+      const steg = stegRef.current.find((s) => s.nummer === stegNummer);
+      if (!steg || !aktivtProsjekt || !utvidelse) return;
+      const tjeneste = tjenesteMap.get(steg.tjenesteId);
+      if (!tjeneste?.bro) return;
+      if ([...autoRef.current.values()].some((v) => v.nr === stegNummer)) return;
+      const res = byggForSteg(steg, kuttValg);
+      if (!res) return;
+
+      if (res.maling.overskredet && !kuttValg) {
+        setKjedeAktiv(false);
+        setKuttModal({ stegNummer, resultat: res, valgteKutt: {}, auto: true });
+        return;
+      }
+
+      const id = lagOppdragId();
+      autoRef.current.set(id, { nr: stegNummer, sist: Date.now(), tilstand: 'apner_fane' });
+      setAutoStatus((p) => ({ ...p, [stegNummer]: { tilstand: 'apner_fane' } }));
+      await lagreStegPrompt(aktivtProsjekt, kjoringId, stegNummer, res.prompt);
+      const ny = stegRef.current.map((s) =>
+        s.nummer === stegNummer
+          ? {
+              ...s,
+              prompt: res.prompt,
+              status: 'kopiert' as StegStatus,
+              tidspunktKopiert: new Date().toISOString(),
+            }
+          : s,
+      );
+      stegRef.current = ny;
+      setStegListe(ny);
+      await lagreMetaTilDisk(ny);
+      window.postMessage(
+        lagOppdragMelding({
+          id,
+          tjeneste: tjeneste.bro,
+          url: hentTjenesteUrl(tjeneste, prosjektId),
+          prompt: res.prompt,
+        }),
+        window.location.origin,
+      );
+    },
+    [aktivtProsjekt, utvidelse, tjenesteMap, byggForSteg, kjoringId, lagreMetaTilDisk, prosjektId],
+  );
+
+  const onBroHendelse = useCallback(
+    (h: BroHendelse) => {
+      if (h.type === 'hello') {
+        setUtvidelse({ versjon: h.versjon });
+        return;
+      }
+      const info = autoRef.current.get(h.id);
+      if (!info) return;
+      info.sist = Date.now();
+      info.tilstand = h.tilstand;
+      const nr = info.nr;
+      if (h.tilstand === 'ferdig') {
+        autoRef.current.delete(h.id);
+        setAutoStatus((p) => {
+          const rest = { ...p };
+          delete rest[nr];
+          return rest;
+        });
+        void lagreSvarForSteg(nr, h.tekst ?? '');
+      } else if (h.tilstand === 'feil') {
+        autoRef.current.delete(h.id);
+        setAutoStatus((p) => ({ ...p, [nr]: { tilstand: 'feil', melding: h.melding } }));
+        setKjedeAktiv(false);
+        if (h.melding?.startsWith('Avbrutt')) {
+          setInfoMelding(`Steg ${nr} ble avbrutt.`);
+        } else {
+          setFeilmelding(
+            `Steg ${nr} feilet: ${h.melding ?? 'ukjent feil'} Prompten er lagret, så du kan kopiere den og hente svaret manuelt.`,
+          );
+        }
+      } else {
+        setAutoStatus((p) => ({
+          ...p,
+          [nr]: { tilstand: h.tilstand, tegn: h.tegn, delvis: h.delvis ?? p[nr]?.delvis },
+        }));
+      }
+    },
+    [lagreSvarForSteg],
+  );
+
+  useEffect(() => {
+    broHandlerRef.current = onBroHendelse;
+  }, [onBroHendelse]);
+
+  // Lytt etter skriptet, og spør til det svarer
+  useEffect(() => {
+    const lytt = (e: MessageEvent) => {
+      if (e.source !== window || e.origin !== window.location.origin) return;
+      const h = tolkBroMelding(e.data);
+      if (h) broHandlerRef.current(h);
+    };
+    window.addEventListener('message', lytt);
+    window.postMessage(lagPingMelding(), window.location.origin);
+    return () => window.removeEventListener('message', lytt);
+  }, []);
+
+  useEffect(() => {
+    if (utvidelse) return;
+    const t = setInterval(
+      () => window.postMessage(lagPingMelding(), window.location.origin),
+      2000,
+    );
+    return () => clearInterval(t);
+  }, [utvidelse]);
+
+  // Vakthund: fanen svarer ikke, eller svaret tar altfor lang tid
+  useEffect(() => {
+    const t = setInterval(() => {
+      const na = Date.now();
+      for (const [id, info] of autoRef.current) {
+        const alder = na - info.sist;
+        if (info.tilstand === 'apner_fane' && alder > 90_000) {
+          broHandlerRef.current({
+            type: 'status',
+            id,
+            tilstand: 'feil',
+            melding:
+              'Fanen svarte ikke. Sjekk at Jarvis-bro er slått på i Tampermonkey og at nettleseren fikk åpne den nye fanen.',
+          });
+        } else if (alder > 25 * 60_000) {
+          broHandlerRef.current({
+            type: 'status',
+            id,
+            tilstand: 'feil',
+            melding: 'Ingen beskjed fra fanen på 25 minutter.',
+          });
+        }
+      }
+    }, 5000);
+    return () => clearInterval(t);
+  }, []);
+
+  const startKjede = () => {
+    if (!utvidelse) {
+      setFeilmelding(
+        'Fant ikke Jarvis-bro. Installer skriptet (knappen «Installer Jarvis-bro»), last siden på nytt og prøv igjen.',
+      );
+      return;
+    }
+    setFeilmelding(null);
+    setKjedeAktiv(true);
+  };
+
+  const stoppKjeden = () => {
+    setKjedeAktiv(false);
+    for (const id of autoRef.current.keys()) {
+      window.postMessage(lagAvbrytMelding(id), window.location.origin);
+    }
+  };
+
+  // Selve kjeden: start neste steg (eller parallelle grupper) når forrige er ferdig.
+  // Steg uten automatikk (ingen bro) kopieres til utklippstavlen, og kjeden venter på deg.
+  useEffect(() => {
+    if (!kjedeAktiv || !config) return;
+    if (autoRef.current.size > 0) return;
+    const gruppe = finnNesteGruppe(stegListe);
+    if (gruppe.length === 0) {
+      setKjedeAktiv(false);
+      setInfoMelding('Kjeden er ferdig.');
+      return;
+    }
+    for (const s of gruppe) {
+      if (s.status !== 'ikke_startet') continue;
+      const tj = tjenesteMap.get(s.tjenesteId);
+      if (tj?.bro && utvidelse) {
+        void startAuto(s.nummer);
+      } else {
+        const nokkel = `${kjoringId}:${s.nummer}`;
+        if (startetManuellRef.current.has(nokkel)) continue;
+        startetManuellRef.current.add(nokkel);
+        utforKopierPrompt(s.nummer).catch(() =>
+          setInfoMelding(
+            `Steg ${s.nummer} må gjøres manuelt: trykk «Kopier prompt» i raden, lim inn hos ${tj?.navn ?? 'tjenesten'}, og trykk «Hent svar».`,
+          ),
+        );
+      }
+    }
+  }, [kjedeAktiv, config, stegListe, utvidelse, tjenesteMap, startAuto, utforKopierPrompt, kjoringId]);
+
   // Siste steg med svar: vises utvidet i svarkolonnen, og kolonnen ruller dit når et nytt svar kommer
   const sisteSvarNr = useMemo(() => {
     const medSvar = stegListe.filter((s) => s.svar);
@@ -663,6 +908,34 @@ export default function App() {
           </div>
         </div>
         <div className="jarvis-header-actions">
+          {utvidelse ? (
+            kjedeAktiv ? (
+              <button type="button" className="jarvis-btn danger" onClick={stoppKjeden}>
+                <Square size={15} />
+                Stopp kjeden
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="jarvis-btn primary"
+                onClick={startKjede}
+                disabled={!nesteHandling}
+                title="Sender hvert steg til riktig tjeneste, venter på svaret og går videre. Steg uten automatikk stopper kjeden til du har hentet svaret."
+              >
+                <Zap size={15} />
+                Kjør kjeden
+              </button>
+            )
+          ) : (
+            <a
+              className="jarvis-btn"
+              href={BRO_INSTALL_URL}
+              title="Tampermonkey-skriptet som gjør at Jarvis kan sende prompter og hente svar automatisk. Krever Tampermonkey (eller Violentmonkey)."
+            >
+              <Zap size={15} />
+              Installer Jarvis-bro
+            </a>
+          )}
           {nesteHandling && (
             <button
               type="button"
@@ -1057,7 +1330,15 @@ export default function App() {
                             <span className={`jarvis-badge ${stInfo.cls}`}>
                               {stInfo.label}
                             </span>
-                            <span className="jarvis-hint">{stInfo.hint}</span>
+                            <span className="jarvis-hint">
+                              {autoStatus[steg.nummer]
+                                ? `${BRO_TILSTAND_TEKST[autoStatus[steg.nummer].tilstand]}${
+                                    autoStatus[steg.nummer].tegn
+                                      ? ` (${autoStatus[steg.nummer].tegn} tegn)`
+                                      : ''
+                                  }`
+                                : stInfo.hint}
+                            </span>
                           </div>
                         </td>
                         <td>
@@ -1089,6 +1370,18 @@ export default function App() {
                               <ClipboardCopy size={13} />
                               Kopier prompt
                             </button>
+                            {tjeneste?.bro && utvidelse && steg.kjorer !== 'av' && (
+                              <button
+                                type="button"
+                                className="jarvis-btn sm"
+                                disabled={Boolean(autoStatus[steg.nummer]) && autoStatus[steg.nummer].tilstand !== 'feil'}
+                                onClick={() => void startAuto(steg.nummer)}
+                                title="Sender prompten til tjenesten i en ny fane og henter svaret automatisk"
+                              >
+                                <Zap size={13} />
+                                Send automatisk
+                              </button>
+                            )}
                             {url && (
                               <a
                                 className="jarvis-btn sm"
@@ -1292,9 +1585,25 @@ export default function App() {
                         </div>
                       </>
                     ) : (
-                      <p className="jarvis-hint">
-                        Prompt kopiert. Venter på at du limer inn svaret med «Hent svar».
-                      </p>
+                      autoStatus[steg.nummer] ? (
+                        <>
+                          <p className="jarvis-hint">
+                            <Zap size={12} /> {BRO_TILSTAND_TEKST[autoStatus[steg.nummer].tilstand]}
+                            {autoStatus[steg.nummer].melding
+                              ? ` ${autoStatus[steg.nummer].melding}`
+                              : ''}
+                          </p>
+                          {autoStatus[steg.nummer].delvis && (
+                            <div className="jarvis-pre jarvis-live">
+                              {autoStatus[steg.nummer].delvis}
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <p className="jarvis-hint">
+                          Prompt kopiert. Venter på at du limer inn svaret med «Hent svar».
+                        </p>
+                      )
                     )}
                   </article>
                 );
@@ -1373,8 +1682,14 @@ export default function App() {
                 onClick={() => {
                   const nr = kuttModal.stegNummer;
                   const valg = kuttModal.valgteKutt;
+                  const auto = kuttModal.auto;
                   setKuttModal(null);
-                  void utforKopierPrompt(nr, valg);
+                  if (auto) {
+                    void startAuto(nr, valg);
+                    setKjedeAktiv(true);
+                  } else {
+                    void utforKopierPrompt(nr, valg);
+                  }
                 }}
               >
                 Kopier prompt likevel / med valgte kutt

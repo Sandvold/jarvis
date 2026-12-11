@@ -10,6 +10,8 @@ export interface Tjeneste {
   storrelsesgrense: number;
   standardUrl?: string;
   urlPerProsjekt?: Record<string, string>;
+  /** Navn på tjenesten i Jarvis-bro-skriptet. Finnes det, kan steget kjøres automatisk. */
+  bro?: 'claude' | 'gemini' | 'chatgpt' | 'antigravity';
 }
 
 export interface Prosjekt {
