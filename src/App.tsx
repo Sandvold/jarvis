@@ -7,17 +7,21 @@ import {
   CloudDownload,
   ExternalLink,
   FileText,
+  History,
+  Moon,
   Play,
   Plus,
   RefreshCw,
   RotateCcw,
   SkipForward,
   Square,
+  Sun,
   Trash2,
   Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ServiceIcon } from './components/ServiceIcon';
+import { StatusKort } from './components/StatusKort';
 import { validerUtklippstavle } from './core/clipboardValidator';
 import { lagOpprettUrl, lagRedigerUrl, STANDARD_KILDE } from './core/dataKilde';
 import {
@@ -38,6 +42,7 @@ import { utenDuplikater } from './core/repoListe';
 import { lagNyStatusTekst } from './core/statusMal';
 import { parseEnighetOgUenighet, parseKjernen } from './core/kjernenParser';
 import { byggPrompt, type KuttValg } from './core/promptBuilder';
+import { OPPFOLGING_KNAPPER, SPORSMAL_MALER } from './core/sporsmalMaler';
 import {
   arkiverStegVersjon,
   harBruktCache,
@@ -47,6 +52,8 @@ import {
   lagreStegPrompt,
   lagreStegSvar,
   lesConfig,
+  lesKjoringSteg,
+  listKjoringer,
   lesRolleMaler,
   lesStatusMd,
   ryddGammeltMappehandtak,
@@ -68,6 +75,7 @@ import type {
 
 const LS_PROSJEKT = 'jarvis:sistProsjekt';
 const LS_MODUS = 'jarvis:sistModus';
+const LS_TEMA = 'jarvis:tema';
 
 const STATUS_TEKST: Record<StegStatus, { label: string; hint: string; cls: string }> = {
   ikke_startet: {
@@ -194,6 +202,66 @@ export default function App() {
   } | null>(null);
 
   const [visStatusModal, setVisStatusModal] = useState(false);
+
+  const [tema, setTema] = useState<'dark' | 'light'>(() =>
+    document.documentElement.dataset.theme === 'light' ? 'light' : 'dark',
+  );
+  const byttTema = () => {
+    const neste = tema === 'light' ? 'dark' : 'light';
+    setTema(neste);
+    document.documentElement.dataset.theme = neste;
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute('content', neste === 'light' ? '#f4f7fb' : '#070b12');
+    try {
+      localStorage.setItem(LS_TEMA, neste);
+    } catch {
+      // lagring er bare en bekvemmelighet
+    }
+  };
+
+  const [historikk, setHistorikk] = useState<KjoringMeta[] | null>(null);
+  const apneHistorikk = async () => {
+    if (!aktivtProsjekt) return;
+    try {
+      setHistorikk(await listKjoringer(aktivtProsjekt));
+    } catch {
+      setFeilmelding('Kunne ikke lese tidligere kjøringer fra nettleseren.');
+    }
+  };
+  const lastGammelKjoring = async (meta: KjoringMeta) => {
+    if (!aktivtProsjekt) return;
+    try {
+      const steg = await lesKjoringSteg(aktivtProsjekt, meta);
+      if (config?.moduser.some((m) => m.id === meta.modusId)) {
+        setModusId(meta.modusId);
+        localStorage.setItem(LS_MODUS, meta.modusId);
+      }
+      setStegListe(steg);
+      setSporsmal(meta.sporsmal);
+      setKjoringId(meta.id);
+      setKjoringOpprettet(meta.opprettet);
+      setUtvidedeKort({});
+      setHistorikk(null);
+      setInfoMelding(`Åpnet kjøringen fra ${meta.oppdatert.slice(0, 16).replace('T', ' ')}.`);
+    } catch {
+      setFeilmelding('Kunne ikke åpne kjøringen.');
+    }
+  };
+
+  const brukMal = (tekst: string) => {
+    setSporsmal((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${tekst}` : tekst));
+    setTimeout(() => document.getElementById('sporsmal-felt')?.focus(), 0);
+  };
+  const folgOpp = (lag: (k: string) => string, kjernen: string | undefined) => {
+    if (aktivModus) setStegListe(lagStegFraModus(aktivModus));
+    setKjoringId(lagKjoringMappeNavn());
+    setKjoringOpprettet(new Date().toISOString());
+    setSporsmal(lag(kjernen ?? ''));
+    setUtvidedeKort({});
+    setTimeout(() => document.getElementById('sporsmal-felt')?.focus(), 0);
+    setInfoMelding('Ny kjøring klargjort med oppfølgingsspørsmål. Rediger og kjør.');
+  };
 
   const hentAlt = useCallback(async () => {
     const cfg = await lesConfig();
@@ -836,7 +904,7 @@ export default function App() {
     if (sisteSvarNr === null) return;
     document
       .getElementById(`svar-kort-${sisteSvarNr}`)
-      ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      ?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   }, [sisteSvarNr]);
 
   // Hurtigtast Alt+N — virker bare når appvinduet har fokus
@@ -990,6 +1058,25 @@ export default function App() {
           <button type="button" className="jarvis-btn" onClick={startNyKjoring}>
             <RefreshCw size={15} />
             Ny kjøring
+          </button>
+          <button
+            type="button"
+            className="jarvis-btn"
+            onClick={() => void apneHistorikk()}
+            disabled={!aktivtProsjekt}
+            title="Åpne tidligere kjøringer lagret i nettleseren"
+          >
+            <History size={15} />
+            Historikk
+          </button>
+          <button
+            type="button"
+            className="jarvis-btn"
+            onClick={byttTema}
+            aria-label={tema === 'light' ? 'Bytt til mørk modus' : 'Bytt til lys modus'}
+            title={tema === 'light' ? 'Mørk modus' : 'Lys modus'}
+          >
+            {tema === 'light' ? <Moon size={15} /> : <Sun size={15} />}
           </button>
           <button
             type="button"
@@ -1150,6 +1237,18 @@ export default function App() {
                 value={sporsmal}
                 onChange={(e) => setSporsmal(e.target.value)}
               />
+              <div className="jarvis-chips" aria-label="Spørsmålsmaler">
+                {SPORSMAL_MALER.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    className="jarvis-btn sm"
+                    onClick={() => brukMal(m.tekst)}
+                  >
+                    {m.navn}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="jarvis-field">
@@ -1487,8 +1586,10 @@ export default function App() {
             </p>
           )}
           <section className="jarvis-cards">
+            {/* Nyeste steg (og syntesen) øverst */}
             {stegListe
               .filter((s) => s.svar || s.status === 'kopiert')
+              .reverse()
               .map((steg) => {
                 const tjeneste = tjenesteMap.get(steg.tjenesteId);
                 const utvidet = utvidedeKort[steg.nummer] ?? steg.nummer === sisteSvarNr;
@@ -1594,6 +1695,19 @@ export default function App() {
                         </div>
 
                         {utvidet && <div className="jarvis-pre">{steg.svar}</div>}
+
+                        <div className="jarvis-chips" aria-label="Oppfølging">
+                          {OPPFOLGING_KNAPPER.map((o) => (
+                            <button
+                              key={o.id}
+                              type="button"
+                              className="jarvis-btn sm"
+                              onClick={() => folgOpp(o.lagSporsmal, steg.kjernen)}
+                            >
+                              {o.navn}
+                            </button>
+                          ))}
+                        </div>
 
                         <div className="jarvis-field">
                           <label htmlFor={`tenkning-${steg.nummer}`}>
@@ -1839,6 +1953,44 @@ export default function App() {
         </div>
       )}
 
+      {/* Modal: tidligere kjøringer */}
+      {historikk && (
+        <div className="jarvis-modal-backdrop">
+          <div className="jarvis-modal">
+            <h2 style={{ margin: 0 }}>Tidligere kjøringer</h2>
+            {historikk.length === 0 ? (
+              <p className="jarvis-hint">Ingen lagrede kjøringer for dette prosjektet ennå.</p>
+            ) : (
+              <div className="jarvis-historikk-liste">
+                {historikk.map((k) => (
+                  <div key={k.id} className="jarvis-historikk-rad">
+                    <div>
+                      <p>{k.sporsmal.trim() || '(uten spørsmål)'}</p>
+                      <span className="jarvis-hint">
+                        {k.oppdatert.slice(0, 16).replace('T', ' ')} · {k.modusId} ·{' '}
+                        {k.steg.filter((s) => s.tidspunktSvar).length} av {k.steg.length} svar
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="jarvis-btn sm"
+                      onClick={() => void lastGammelKjoring(k)}
+                    >
+                      Åpne
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <button type="button" className="jarvis-btn" onClick={() => setHistorikk(null)}>
+                Lukk
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Modal: status.md */}
       {visStatusModal && statusMd && (
         <div className="jarvis-modal-backdrop">
@@ -1859,9 +2011,7 @@ export default function App() {
                 Kopier
               </button>
             </div>
-            <div className="jarvis-pre" style={{ maxHeight: 420 }}>
-              {statusMd.innhold}
-            </div>
+            <StatusKort innhold={statusMd.innhold} forrige={statusMd.forrige} />
             {aktivtProsjekt && (
               <p>
                 <a

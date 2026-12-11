@@ -1,6 +1,7 @@
 import { STANDARD_KILDE, lagRawUrl } from '../core/dataKilde';
 import { lagStatusVersjon } from '../core/hash';
 import { lagRepoProsjekt, parseRepoListe } from '../core/repoListe';
+import { parseKjernen } from '../core/kjernenParser';
 import { lagManglendeStatusTekst } from '../core/statusMal';
 import type {
   JarvisConfig,
@@ -138,9 +139,29 @@ export function statusSti(prosjekt: Prosjekt): string {
 }
 
 export async function lesStatusMd(prosjekt: Prosjekt): Promise<StatusMdData> {
-  const tekst = await hentTekst(statusSti(prosjekt));
+  const sti = statusSti(prosjekt);
+  // Forrige kopi må leses før hentTekst overskriver cachen med den nye
+  let gammel: string | null = null;
+  try {
+    gammel = await les(BUTIKK_CACHE, sti);
+  } catch {
+    gammel = null;
+  }
+  const tekst = await hentTekst(sti);
   const innhold = tekst ?? lagManglendeStatusTekst(prosjekt.navn);
-  return { innhold, ...lagStatusVersjon(innhold), finnes: tekst !== null };
+  const forrigeNokkel = `forrige/${sti}`;
+  let forrige: string | undefined;
+  try {
+    if (tekst !== null && gammel !== null && gammel !== tekst) {
+      await skriv(BUTIKK_CACHE, forrigeNokkel, gammel);
+      forrige = gammel;
+    } else {
+      forrige = (await les(BUTIKK_CACHE, forrigeNokkel)) ?? undefined;
+    }
+  } catch {
+    forrige = undefined;
+  }
+  return { innhold, ...lagStatusVersjon(innhold), finnes: tekst !== null, forrige };
 }
 
 /**
@@ -244,4 +265,58 @@ export async function arkiverStegVersjon(
   if (versjon.tenkning) {
     await skriv(BUTIKK_KJORINGER, kjoringNokkel(prosjekt, kjoringId, `${prefiks}-tenkning.md`), versjon.tenkning);
   }
+}
+
+/** Alle lagrede kjøringer for et prosjekt, nyeste først. */
+export async function listKjoringer(prosjekt: Prosjekt): Promise<KjoringMeta[]> {
+  const db = await apneDb();
+  const prefiks = `${prosjekt.mappe}/`;
+  const metaer = await new Promise<KjoringMeta[]>((resolve, reject) => {
+    const ut: KjoringMeta[] = [];
+    const req = db
+      .transaction(BUTIKK_KJORINGER, 'readonly')
+      .objectStore(BUTIKK_KJORINGER)
+      .openCursor(IDBKeyRange.bound(prefiks, `${prefiks}\uffff`));
+    req.onsuccess = () => {
+      const c = req.result;
+      if (!c) return resolve(ut);
+      if (typeof c.key === 'string' && c.key.endsWith('/kjøring.json') && typeof c.value === 'string') {
+        try {
+          ut.push(JSON.parse(c.value) as KjoringMeta);
+        } catch {
+          // hopper over ødelagt oppføring
+        }
+      }
+      c.continue();
+    };
+    req.onerror = () => reject(req.error);
+  });
+  return metaer.sort((a, b) => b.oppdatert.localeCompare(a.oppdatert));
+}
+
+/** Leser svar, prompt og tenkning for hvert steg i en lagret kjøring. */
+export async function lesKjoringSteg(
+  prosjekt: Prosjekt,
+  meta: KjoringMeta,
+): Promise<StegTilstand[]> {
+  return Promise.all(
+    meta.steg.map(async (s) => {
+      const hent = (fil: string) => les(BUTIKK_KJORINGER, kjoringNokkel(prosjekt, meta.id, fil));
+      const [prompt, svar, tenkning] = await Promise.all([
+        hent(`steg-${s.nummer}-prompt.md`),
+        hent(`steg-${s.nummer}-svar.md`),
+        hent(`steg-${s.nummer}-tenkning.md`),
+      ]);
+      const steg: StegTilstand = { ...s };
+      if (prompt) steg.prompt = prompt;
+      if (svar) {
+        steg.svar = svar;
+        const res = parseKjernen(svar);
+        steg.kjernen = res.kjernen ?? undefined;
+        steg.manglerKjernen = res.manglerKjernen;
+      }
+      if (tenkning) steg.tenkning = tenkning;
+      return steg;
+    }),
+  );
 }
