@@ -110,6 +110,8 @@ export interface StatusMdData {
   versjonId: string;
   /** false når status.md ikke finnes på GitHub ennå */
   finnes?: boolean;
+  /** Forrige kjente versjon av innholdet (hentet i nettleseren), brukt til linjediff */
+  forrige?: string;
 }
 
 export interface StorrelseMaling {

@@ -26,8 +26,62 @@
   --j-danger: #f87171;
   --j-danger-soft: rgba(248, 113, 113, 0.14);
 
+  --j-bg-glow: #0f1d32;
+  --j-bg-code: rgba(15, 23, 42, 0.7);
+  --j-backdrop: rgba(2, 6, 14, 0.78);
+  --j-text-glow: rgba(34, 211, 238, 0.35);
+  --j-accent-soft-2: rgba(56, 189, 248, 0.24);
+  --j-accent-faint: rgba(56, 189, 248, 0.07);
+  --j-danger-strong: #ef4444;
+  --j-on-accent: #e0f2fe;
+  --j-on-info: #bae6fd;
+  --j-on-ok: #a7f3d0;
+  --j-on-warn: #fde68a;
+  --j-on-danger: #fecaca;
+
   --j-radius: 10px;
   --j-radius-sm: 6px;
   --j-font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --j-font-mono: ui-monospace, 'Cascadia Code', Consolas, monospace;
+}
+
+/* Lys modus: velges med data-theme="light" på <html> (følger systemet som standard) */
+:root[data-theme='light'] {
+  color-scheme: light;
+  --j-bg: #f4f7fb;
+  --j-bg-elevated: #ffffff;
+  --j-bg-card: #ffffff;
+  --j-bg-input: #eef2f8;
+  --j-border: rgba(2, 132, 199, 0.22);
+  --j-border-strong: rgba(2, 132, 199, 0.55);
+
+  --j-text: #0f172a;
+  --j-text-muted: #475569;
+  --j-text-dim: #64748b;
+
+  --j-accent: #0284c7;
+  --j-accent-strong: #0369a1;
+  --j-accent-soft: rgba(2, 132, 199, 0.1);
+  --j-glow: 0 1px 8px rgba(15, 23, 42, 0.08);
+  --j-glow-strong: 0 2px 14px rgba(2, 132, 199, 0.22);
+
+  --j-ok: #059669;
+  --j-ok-soft: rgba(5, 150, 105, 0.12);
+  --j-warn: #b45309;
+  --j-warn-soft: rgba(217, 119, 6, 0.14);
+  --j-danger: #dc2626;
+  --j-danger-soft: rgba(220, 38, 38, 0.1);
+
+  --j-bg-glow: #dbeafe;
+  --j-bg-code: rgba(226, 232, 240, 0.7);
+  --j-backdrop: rgba(15, 23, 42, 0.45);
+  --j-text-glow: transparent;
+  --j-accent-soft-2: rgba(2, 132, 199, 0.18);
+  --j-accent-faint: rgba(2, 132, 199, 0.06);
+  --j-danger-strong: #dc2626;
+  --j-on-accent: #075985;
+  --j-on-info: #075985;
+  --j-on-ok: #065f46;
+  --j-on-warn: #92400e;
+  --j-on-danger: #991b1b;
 }

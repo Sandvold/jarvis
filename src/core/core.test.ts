@@ -9,6 +9,9 @@ import { lagRepoUrl, normaliserRepo } from './repoLenke';
 import { lagRepoProsjekt, parseRepoListe, utenDuplikater } from './repoListe';
 import { finnNesteGruppe, lagOppdragId, tolkBroMelding } from './bro';
 import { lagNyStatusTekst } from './statusMal';
+import { linjeDiff, harEndringer } from './linjediff';
+import { parseStatusSeksjoner } from './statusSeksjoner';
+import { OPPFOLGING_KNAPPER } from './sporsmalMaler';
 import { malStorrelse } from './sizeMeter';
 import type { Modus, Prosjekt, StatusMdData, StegTilstand, Tjeneste } from '../types';
 
@@ -616,5 +619,31 @@ describe('Jarvis-bro: meldinger og kjede', () => {
       finnNesteGruppe([s(1, 'forst'), s(2, 'samtidig_med_forrige'), s(3, 'etter_forrige')]).map((x) => x.nummer),
     ).toEqual([1, 2]);
     expect(finnNesteGruppe([s(1, 'forst', 'fullfort'), s(2, 'av'), s(3, 'etter_forrige', 'hoppet_over')])).toEqual([]);
+  });
+});
+
+describe('status.md som seksjoner, linjediff og oppfølging', () => {
+  it('deler status.md i seksjoner og trimmer tomme linjer', () => {
+    const r = parseStatusSeksjoner('## Mål\nBygge.\n\n## Åpne spørsmål\n- A\n- B\n\n## Kort logg\n');
+    expect(r.map((x) => x.tittel)).toEqual(['Mål', 'Åpne spørsmål', 'Kort logg']);
+    expect(r[1].linjer).toEqual(['- A', '- B']);
+    expect(r[2].linjer).toEqual([]);
+  });
+
+  it('linjediff markerer nye og fjernede linjer', () => {
+    const d = linjeDiff('a\nb\nc', 'a\nc\nd');
+    expect(d).toEqual([
+      { type: 'lik', tekst: 'a' },
+      { type: 'fjernet', tekst: 'b' },
+      { type: 'lik', tekst: 'c' },
+      { type: 'ny', tekst: 'd' },
+    ]);
+    expect(harEndringer(d)).toBe(true);
+    expect(harEndringer(linjeDiff('x', 'x'))).toBe(false);
+  });
+
+  it('oppfølgingsspørsmål siterer forrige Kjernen', () => {
+    expect(OPPFOLGING_KNAPPER[0].lagSporsmal('Bruk statisk app')).toContain('> Bruk statisk app');
+    expect(OPPFOLGING_KNAPPER[0].lagSporsmal('')).not.toContain('>');
   });
 });
