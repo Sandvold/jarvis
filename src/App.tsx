@@ -113,8 +113,12 @@ function lagStegFraModus(modus: Modus): StegTilstand[] {
   }));
 }
 
-function hentTjenesteUrl(tjeneste: Tjeneste | undefined, prosjektId: string): string | undefined {
-  if (!tjeneste || (tjeneste.type !== 'web' && !tjeneste.bro)) return undefined;
+function hentTjenesteUrl(
+  tjeneste: Tjeneste | undefined,
+  prosjektId: string,
+  harBro = false,
+): string | undefined {
+  if (!tjeneste || (tjeneste.type !== 'web' && !harBro)) return undefined;
   return tjeneste.urlPerProsjekt?.[prosjektId] ?? tjeneste.standardUrl;
 }
 
@@ -154,7 +158,7 @@ export default function App() {
   const [utvidedeKort, setUtvidedeKort] = useState<Record<number, boolean>>({});
 
   // Jarvis-bro (Tampermonkey-skriptet som sender prompter og henter svar)
-  const [utvidelse, setUtvidelse] = useState<{ versjon: string } | null>(null);
+  const [utvidelse, setUtvidelse] = useState<{ versjon: string; tjenester: string[] } | null>(null);
   const [kjedeAktiv, setKjedeAktiv] = useState(false);
   const [autoStatus, setAutoStatus] = useState<
     Record<number, { tilstand: BroTilstand; tegn?: number; delvis?: string; melding?: string }>
@@ -596,6 +600,16 @@ export default function App() {
     stegRef.current = stegListe;
   }, [stegListe]);
 
+  // Skriptet forteller selv hvilke tjenester det kan bruke, så config.json trenger ikke «bro»-feltet
+  const broFor = useCallback(
+    (t: Tjeneste | undefined): Tjeneste['bro'] => {
+      if (!t) return undefined;
+      if (t.bro) return t.bro;
+      return utvidelse?.tjenester.includes(t.id) ? (t.id as Tjeneste['bro']) : undefined;
+    },
+    [utvidelse],
+  );
+
   const lagreSvarForSteg = useCallback(
     async (stegNummer: number, tekst: string) => {
       if (!aktivtProsjekt) return;
@@ -629,7 +643,8 @@ export default function App() {
       const steg = stegRef.current.find((s) => s.nummer === stegNummer);
       if (!steg || !aktivtProsjekt || !utvidelse) return;
       const tjeneste = tjenesteMap.get(steg.tjenesteId);
-      if (!tjeneste?.bro) return;
+      const bro = broFor(tjeneste);
+      if (!bro) return;
       if ([...autoRef.current.values()].some((v) => v.nr === stegNummer)) return;
       const res = byggForSteg(steg, kuttValg);
       if (!res) return;
@@ -660,20 +675,20 @@ export default function App() {
       window.postMessage(
         lagOppdragMelding({
           id,
-          tjeneste: tjeneste.bro,
-          url: hentTjenesteUrl(tjeneste, prosjektId),
+          tjeneste: bro,
+          url: hentTjenesteUrl(tjeneste, prosjektId, true),
           prompt: res.prompt,
         }),
         window.location.origin,
       );
     },
-    [aktivtProsjekt, utvidelse, tjenesteMap, byggForSteg, kjoringId, lagreMetaTilDisk, prosjektId],
+    [aktivtProsjekt, utvidelse, tjenesteMap, broFor, byggForSteg, kjoringId, lagreMetaTilDisk, prosjektId],
   );
 
   const onBroHendelse = useCallback(
     (h: BroHendelse) => {
       if (h.type === 'hello') {
-        setUtvidelse({ versjon: h.versjon });
+        setUtvidelse({ versjon: h.versjon, tjenester: h.tjenester });
         return;
       }
       const info = autoRef.current.get(h.id);
@@ -794,7 +809,7 @@ export default function App() {
     for (const s of gruppe) {
       if (s.status !== 'ikke_startet') continue;
       const tj = tjenesteMap.get(s.tjenesteId);
-      if (tj?.bro && utvidelse) {
+      if (broFor(tj) && utvidelse) {
         void startAuto(s.nummer);
       } else {
         const nokkel = `${kjoringId}:${s.nummer}`;
@@ -807,7 +822,7 @@ export default function App() {
         );
       }
     }
-  }, [kjedeAktiv, config, stegListe, utvidelse, tjenesteMap, startAuto, utforKopierPrompt, kjoringId]);
+  }, [kjedeAktiv, config, stegListe, utvidelse, tjenesteMap, broFor, startAuto, utforKopierPrompt, kjoringId]);
 
   // Siste steg med svar: vises utvidet i svarkolonnen, og kolonnen ruller dit når et nytt svar kommer
   const sisteSvarNr = useMemo(() => {
@@ -1261,7 +1276,7 @@ export default function App() {
                 <tbody>
                   {stegListe.map((steg) => {
                     const tjeneste = tjenesteMap.get(steg.tjenesteId);
-                    const url = hentTjenesteUrl(tjeneste, prosjektId);
+                    const url = hentTjenesteUrl(tjeneste, prosjektId, Boolean(broFor(tjeneste)));
                     const stInfo = STATUS_TEKST[steg.status];
                     const bygg = byggForSteg(steg);
                     const roller = Object.keys(
@@ -1370,7 +1385,7 @@ export default function App() {
                               <ClipboardCopy size={13} />
                               Kopier prompt
                             </button>
-                            {tjeneste?.bro && utvidelse && steg.kjorer !== 'av' && (
+                            {broFor(tjeneste) && utvidelse && steg.kjorer !== 'av' && (
                               <button
                                 type="button"
                                 className="jarvis-btn sm"

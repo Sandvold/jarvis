@@ -595,10 +595,9 @@ describe('Jarvis-bro: meldinger og kjede', () => {
   it('godtar bare riktig formede meldinger fra skriptet', () => {
     expect(tolkBroMelding(null)).toBeNull();
     expect(tolkBroMelding({ jarvis: true, fra: 'app', type: 'hello' })).toBeNull();
-    expect(tolkBroMelding({ jarvis: true, fra: 'bro', type: 'hello', versjon: '1.0.0' })).toEqual({
-      type: 'hello',
-      versjon: '1.0.0',
-    });
+    expect(
+      tolkBroMelding({ jarvis: true, fra: 'bro', type: 'hello', versjon: '1.0.0', tjenester: ['claude', 5] }),
+    ).toEqual({ type: 'hello', versjon: '1.0.0', tjenester: ['claude'] });
     expect(tolkBroMelding({ jarvis: true, fra: 'bro', type: 'status', id: 'a', tilstand: 'hacket' })).toBeNull();
     const m = tolkBroMelding({ jarvis: true, fra: 'bro', type: 'status', id: 'j-1', tilstand: 'ferdig', tekst: 'Hei' });
     expect(m).toMatchObject({ type: 'status', id: 'j-1', tilstand: 'ferdig', tekst: 'Hei' });

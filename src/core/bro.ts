@@ -17,7 +17,7 @@ export type BroTilstand =
   | 'feil';
 
 export type BroHendelse =
-  | { type: 'hello'; versjon: string }
+  | { type: 'hello'; versjon: string; tjenester: string[] }
   | {
       type: 'status';
       id: string;
@@ -77,7 +77,13 @@ export function tolkBroMelding(data: unknown): BroHendelse | null {
   const d = data as Record<string, unknown>;
   if (d.jarvis !== true || d.fra !== 'bro') return null;
   if (d.type === 'hello') {
-    return { type: 'hello', versjon: typeof d.versjon === 'string' ? d.versjon : '?' };
+    return {
+      type: 'hello',
+      versjon: typeof d.versjon === 'string' ? d.versjon : '?',
+      tjenester: Array.isArray(d.tjenester)
+        ? d.tjenester.filter((x): x is string => typeof x === 'string')
+        : [],
+    };
   }
   if (d.type === 'status') {
     if (typeof d.id !== 'string' || !TILSTANDER.includes(d.tilstand as BroTilstand)) return null;
