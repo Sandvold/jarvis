@@ -14,26 +14,33 @@ export function parseKjernen(tekst: string): KjernenResultat {
   }
 
   const linjer = tekst.replace(/\r\n/g, '\n').split('\n');
-  const startRegex =
-    /^(?:#{1,4}\s*kjernen\b.*|\*\*kjernen\*\*[:\s]*|kjernen\s*:\s*)$/i;
+  // Overskrifter som `## Kjernen` (eventuelt med parentes bak) teller først.
+  // Modellen avslutter med Kjernen, så siste treff vinner, og et treff midt i
+  // teksten (f.eks. «Kjernen: …» i et avsnitt) tas bare hvis det ikke finnes noen overskrift.
+  const overskriftRegex =
+    /^(?:#{1,4}\s*kjernen\s*:?|\*\*kjernen:?\*\*\s*:?|kjernen\s*:)(?:\s*\([^)]*\))?\s*$/i;
+  const inlineRegex = /^(?:#{1,4}\s*)?(?:\*\*kjernen\*\*|kjernen)\s*:\s*(.+)$/i;
 
-  let startIndeks = -1;
+  let overskriftStart = -1;
+  let inlineStart = -1;
   let inlineRest = '';
 
   for (let i = 0; i < linjer.length; i++) {
     const trimmet = linjer[i].trim();
-    if (startRegex.test(trimmet)) {
-      startIndeks = i + 1;
-      break;
+    if (overskriftRegex.test(trimmet)) {
+      overskriftStart = i + 1;
+      continue;
     }
-    const inlineMatch = trimmet.match(
-      /^(?:#{1,4}\s*)?(?:\*\*kjernen\*\*|kjernen)\s*:\s*(.+)$/i,
-    );
+    const inlineMatch = trimmet.match(inlineRegex);
     if (inlineMatch) {
-      startIndeks = i + 1;
+      inlineStart = i + 1;
       inlineRest = inlineMatch[1].trim();
-      break;
     }
+  }
+
+  const startIndeks = overskriftStart !== -1 ? overskriftStart : inlineStart;
+  if (overskriftStart !== -1) {
+    inlineRest = '';
   }
 
   if (startIndeks === -1) {

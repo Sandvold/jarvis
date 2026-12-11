@@ -92,6 +92,29 @@ function finnByggerPaSteg(
     );
 }
 
+/**
+ * Finner steg-numrene i den siste gruppen blant tidligere steg. En gruppe er
+ * ett steg, eller flere som kjører samtidig med hverandre.
+ */
+function finnSisteGruppe(
+  byggerPa: StegTilstand[],
+  alleSteg: StegTilstand[],
+): Set<number> {
+  const resultat = new Set<number>();
+  if (byggerPa.length === 0) return resultat;
+
+  const siste = byggerPa[byggerPa.length - 1];
+  let indeks = alleSteg.findIndex((s) => s.nummer === siste.nummer);
+  if (indeks < 0) return resultat;
+
+  resultat.add(alleSteg[indeks].nummer);
+  while (indeks > 0 && alleSteg[indeks].kjorer === 'samtidig_med_forrige') {
+    indeks--;
+    resultat.add(alleSteg[indeks].nummer);
+  }
+  return resultat;
+}
+
 function hentEtikett(
   steg: StegTilstand,
   indeksIGruppe: number,
@@ -172,13 +195,17 @@ function byggPromptTekst(
   const byggerPaSteg = byggerPa.map((s) => s.nummer);
   const manglerKjernenISteg: number[] = [];
 
-  const sisteStegNummer =
-    byggerPa.length > 0 ? byggerPa[byggerPa.length - 1].nummer : -1;
+  // Hele den siste gruppen (alle parallelle steg rett før dette steget) sendes
+  // i sin helhet, slik at parallelle svar behandles likt. Et prosjektsjekk-steg
+  // skal verifisere påstander og får derfor alle tidligere svar i sin helhet.
+  const fulleSteg = finnSisteGruppe(byggerPa, alleSteg);
+  const alleFulle = gjeldendeSteg.rolle === 'sjekker-prosjekt';
 
   const tidligereBlokker = byggerPa.map((s, idx) => {
     const etikett = hentEtikett(s, idx, modus.merking);
-    const erSiste = s.nummer === sisteStegNummer;
-    const brukKunKjernen = !erSiste || Boolean(kuttValg.komprimerAlleSvarTilKjernen);
+    const skalVaereFull = alleFulle || fulleSteg.has(s.nummer);
+    const brukKunKjernen =
+      Boolean(kuttValg.komprimerAlleSvarTilKjernen) || !skalVaereFull;
 
     if (!brukKunKjernen) {
       return `### ${etikett}\n${(s.svar ?? '').trim()}`;

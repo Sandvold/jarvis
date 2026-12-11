@@ -307,3 +307,129 @@ describe('promptBuilder og kuttforslag', () => {
     expect(trimStatusLogg(statusMd.innhold, 3)).toContain('eldre logglinjer utelatt');
   });
 });
+
+describe('likebehandling av parallelle svar og prosjektsjekk', () => {
+  const steg = (overstyr?: Partial<StegTilstand>[]): StegTilstand[] => {
+    const base: StegTilstand[] = [
+      {
+        nummer: 1,
+        tjenesteId: 'claude',
+        rolle: 'svarer',
+        kjorer: 'forst',
+        utforelse: 'manuell',
+        status: 'fullfort',
+        svar: 'HELT SVAR A\n\n## Kjernen\nKjerne A.',
+        kjernen: 'Kjerne A.',
+      },
+      {
+        nummer: 2,
+        tjenesteId: 'gemini',
+        rolle: 'svarer',
+        kjorer: 'samtidig_med_forrige',
+        utforelse: 'manuell',
+        status: 'fullfort',
+        svar: 'HELT SVAR B\n\n## Kjernen\nKjerne B.',
+        kjernen: 'Kjerne B.',
+      },
+      {
+        nummer: 3,
+        tjenesteId: 'antigravity',
+        rolle: 'sjekker-prosjekt',
+        kjorer: 'etter_forrige',
+        utforelse: 'manuell',
+        status: 'fullfort',
+        svar: 'HELT SVAR PROSJEKT\n\n## Kjernen\nKjerne P.',
+        kjernen: 'Kjerne P.',
+      },
+      {
+        nummer: 4,
+        tjenesteId: 'claude',
+        rolle: 'syntese',
+        kjorer: 'etter_forrige',
+        utforelse: 'manuell',
+        status: 'ikke_startet',
+      },
+    ];
+    return base.map((s, i) => ({ ...s, ...(overstyr?.[i] ?? {}) }));
+  };
+
+  const bygg = (liste: StegTilstand[], nr: number, tjeneste: Tjeneste) =>
+    byggPrompt({
+      prosjekt,
+      modus: idemyldringModus,
+      gjeldendeSteg: liste[nr - 1],
+      alleSteg: liste,
+      tjeneste,
+      rolleMal: 'Mal {{tidligere}}',
+      sporsmal: 'Spørsmål?',
+      statusMd,
+      vedlegg: [],
+    });
+
+  it('prosjektsjekk får begge parallelle svar i sin helhet', () => {
+    const res = bygg(steg(), 3, antigravity);
+    expect(res.prompt).toContain('### Forslag A\nHELT SVAR A');
+    expect(res.prompt).toContain('### Forslag B\nHELT SVAR B');
+  });
+
+  it('prosjektsjekk får alle tidligere svar i sin helhet også i sekvens', () => {
+    const liste: StegTilstand[] = [
+      { ...steg()[0] },
+      { ...steg()[1], kjorer: 'etter_forrige', rolle: 'kritiserer' },
+      { ...steg()[2] },
+    ];
+    const res = byggPrompt({
+      prosjekt,
+      modus: kontrollModus,
+      gjeldendeSteg: liste[2],
+      alleSteg: liste,
+      tjeneste: antigravity,
+      rolleMal: 'Mal {{tidligere}}',
+      sporsmal: 'Spørsmål?',
+      statusMd,
+      vedlegg: [],
+    });
+    expect(res.prompt).toContain('### Utkast\nHELT SVAR A');
+    expect(res.prompt).toContain('### Gjennomgang\nHELT SVAR B');
+  });
+
+  it('syntese får siste steg i sin helhet og parallelle svar som Kjernen', () => {
+    const res = bygg(steg(), 4, claude);
+    expect(res.prompt).toContain('### Forslag A (Kjernen)\nKjerne A.');
+    expect(res.prompt).toContain('### Forslag B (Kjernen)\nKjerne B.');
+    expect(res.prompt).toContain('### Prosjektsjekk\nHELT SVAR PROSJEKT');
+    expect(res.prompt).not.toContain('HELT SVAR A');
+  });
+
+  it('en parallellgruppe rett før steget sendes i sin helhet til begge', () => {
+    const liste: StegTilstand[] = [
+      steg()[0],
+      steg()[1],
+      { ...steg()[3], nummer: 3, status: 'ikke_startet' },
+    ];
+    const res = bygg(liste, 3, claude);
+    expect(res.prompt).toContain('### Forslag A\nHELT SVAR A');
+    expect(res.prompt).toContain('### Forslag B\nHELT SVAR B');
+  });
+});
+
+describe('Kjernen-parser velger siste treff', () => {
+  it('tar overskriften på slutten, ikke et treff midt i teksten', () => {
+    const tekst = 'Kjernen: dette er bare et avsnitt.\n\nMer tekst.\n\n## Kjernen\nDen riktige.';
+    expect(parseKjernen(tekst).kjernen).toBe('Den riktige.');
+  });
+
+  it('godtar parentes bak overskriften', () => {
+    const tekst = 'Tekst\n\n## Kjernen (maks 100 ord)\nKort og godt.';
+    expect(parseKjernen(tekst).kjernen).toBe('Kort og godt.');
+  });
+
+  it('matcher ikke en overskrift som bare begynner med Kjernen', () => {
+    const tekst = '### Kjernen av problemet\nNoe annet.';
+    expect(parseKjernen(tekst).manglerKjernen).toBe(true);
+  });
+
+  it('faller tilbake på inline-treff når det ikke finnes overskrift', () => {
+    expect(parseKjernen('Tekst\n\nKjernen: Kort svar.').kjernen).toBe('Kort svar.');
+  });
+});
