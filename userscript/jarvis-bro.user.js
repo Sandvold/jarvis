@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Jarvis-bro
 // @namespace    https://sandvold.github.io/jarvis/
-// @version      1.0.3
+// @version      1.0.4
 // @description  Lar Jarvis (sandvold.github.io/jarvis) sende prompter til Claude, Gemini, ChatGPT og Antigravity i dine vanlige innloggede faner, vente på svaret og hente det tilbake. Ingen API, ingen nøkler.
 // @match        https://sandvold.github.io/jarvis/*
 // @match        https://claude.ai/*
@@ -22,7 +22,7 @@
 (function () {
   'use strict';
 
-  const VERSJON = '1.0.3';
+  const VERSJON = '1.0.4';
 
   /** Hvilke nettsteder hver tjeneste hører til. Jarvis får aldri åpne andre adresser. */
   const TILLATTE = {
@@ -31,6 +31,9 @@
     chatgpt: 'chatgpt.com',
     antigravity: 'antigravity.google.com',
   };
+
+  /** Tjenester som åpnes i forgrunnen, fordi siden ikke tegner seg ordentlig i en bakgrunnsfane. */
+  const FORGRUNN = { antigravity: true };
 
   const INNSTILLINGER = {
     /** Lukk fanen automatisk når svaret er hentet (chatten ligger fortsatt i kontoen din). */
@@ -207,7 +210,7 @@
         if (ny.tilstand === 'ferdig' || ny.tilstand === 'feil') rydd();
       });
 
-      GM_openInTab(url.toString(), { active: false, insert: true, setParent: true });
+      GM_openInTab(url.toString(), { active: Boolean(FORGRUNN[tjeneste]), insert: true, setParent: true });
       tilApp({ type: 'status', id, tilstand: 'apner_fane' });
     }
   }
@@ -241,7 +244,7 @@
         rapport('fane_apnet');
         let felt = await vent(() => finnInput(S), S.nyChatTekst ? 6000 : 60000, S.nyChatTekst ? null : MANGLER_FELT);
         if (!felt && S.nyChatTekst) {
-          const ny = Array.from(document.querySelectorAll('button, a, [role="button"]')).find(
+          const ny = Array.from(dyp('button, a, [role="button"]')).find(
             (e) => synlig(e) && S.nyChatTekst.test((e.textContent || '') + ' ' + (e.getAttribute('aria-label') || '')),
           );
           if (ny) {
@@ -331,22 +334,49 @@
           return r.join(' ');
         };
         const felt = Array.from(
-          document.querySelectorAll('textarea, [contenteditable="true"], [contenteditable=""], input[type="text"]'),
+          dyp('textarea, [contenteditable="true"], [contenteditable=""], input[type="text"]'),
         )
           .filter(synlig)
           .slice(0, 4)
           .map(kort);
-        const knapper = Array.from(document.querySelectorAll('button, [role="button"]'))
+        const knapper = Array.from(dyp('button, [role="button"]'))
           .filter(synlig)
           .map(kort)
           .slice(-10);
-        return ' [Sidekart ' + location.pathname + ' felt=' + JSON.stringify(felt) + ' knapper=' + JSON.stringify(knapper) + ']';
+        const diag = ' skjult=' + document.hidden + ' skygger=' + (roter().length - 1) + ' iframes=' + document.querySelectorAll('iframe').length + ' tekst=' + (document.body ? document.body.innerText.length : 0);
+        return ' [Sidekart ' + location.pathname + diag + ' felt=' + JSON.stringify(felt) + ' knapper=' + JSON.stringify(knapper) + ']';
       } catch {
         return '';
       }
     }
 
     // ---- finne ting på siden ----
+    // Mange nettapper legger innholdet i «skygge-DOM». Vanlige søk ser ikke dit, så vi går gjennom alle åpne skyggerøtter.
+    var skyggeCache = null; // var, så den finnes (som null) selv om start() kjører før denne linjen
+    function roter() {
+      if (skyggeCache && Date.now() - skyggeCache.t < 1000) return skyggeCache.roter;
+      const ut = [document];
+      for (let i = 0; i < ut.length; i += 1) {
+        ut[i].querySelectorAll('*').forEach((e) => {
+          if (e.shadowRoot) ut.push(e.shadowRoot);
+        });
+      }
+      skyggeCache = { t: Date.now(), roter: ut };
+      return ut;
+    }
+
+    function dyp(velger) {
+      const ut = [];
+      for (const r of roter()) {
+        try {
+          r.querySelectorAll(velger).forEach((e) => ut.push(e));
+        } catch {
+          return ut; // ugyldig velger
+        }
+      }
+      return ut;
+    }
+
     function synlig(el) {
       if (!el) return false;
       const r = el.getBoundingClientRect();
@@ -357,7 +387,7 @@
       for (const v of velgere) {
         let liste;
         try {
-          liste = Array.from(document.querySelectorAll(v));
+          liste = Array.from(dyp(v));
         } catch {
           continue; // ugyldig velger i denne nettleseren
         }
@@ -372,7 +402,7 @@
       if (direkte) return direkte;
       // Reserve: det største synlige skrivefeltet på siden
       const kandidater = Array.from(
-        document.querySelectorAll('textarea, [contenteditable="true"], [contenteditable=""]'),
+        dyp('textarea, [contenteditable="true"], [contenteditable=""]'),
       ).filter(synlig);
       kandidater.sort((a, b) => b.getBoundingClientRect().width - a.getBoundingClientRect().width);
       return kandidater[0] || null;
@@ -400,7 +430,7 @@
       const baseline = new Set();
       for (const v of S.svar) {
         try {
-          document.querySelectorAll(v).forEach((el) => baseline.add(el));
+          dyp(v).forEach((el) => baseline.add(el));
         } catch {
           // hopp over ugyldig velger
         }
@@ -417,7 +447,7 @@
       for (const v of S.svar) {
         let liste = [];
         try {
-          liste = Array.from(document.querySelectorAll(v));
+          liste = Array.from(dyp(v));
         } catch {
           continue;
         }
