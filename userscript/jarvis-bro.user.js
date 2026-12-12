@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Jarvis-bro
 // @namespace    https://sandvold.github.io/jarvis/
-// @version      1.0.6
+// @version      1.0.7
 // @description  Lar Jarvis (sandvold.github.io/jarvis) sende prompter til Claude, Gemini, ChatGPT og Antigravity i dine vanlige innloggede faner, vente på svaret og hente det tilbake. Ingen API, ingen nøkler.
 // @match        https://sandvold.github.io/jarvis/*
 // @match        https://claude.ai/*
@@ -23,7 +23,7 @@
 (function () {
   'use strict';
 
-  const VERSJON = '1.0.6';
+  const VERSJON = '1.0.7';
 
   /** Hvilke nettsteder hver tjeneste hører til. Jarvis får aldri åpne andre adresser. */
   const TILLATTE = {
@@ -218,9 +218,19 @@
         if (!ny) return;
         tilApp(Object.assign({ type: 'status', id }, ny));
         if (ny.tilstand === 'ferdig' || ny.tilstand === 'feil') rydd();
+        // window.close() i selve fanen blokkeres ofte (og virker aldri i Antigravity-iframen). Lukk via fanehåndtaket.
+        if (ny.tilstand === 'ferdig' && INNSTILLINGER.lukkFaneEtterSvar) {
+          setTimeout(() => {
+            try {
+              if (fane && typeof fane.close === 'function') fane.close();
+            } catch (e) {
+              logg('kunne ikke lukke fanen', e);
+            }
+          }, 3000);
+        }
       });
 
-      GM_openInTab(url.toString(), { active: Boolean(FORGRUNN[tjeneste]), insert: true, setParent: true });
+      const fane = GM_openInTab(url.toString(), { active: Boolean(FORGRUNN[tjeneste]), insert: true, setParent: true });
       tilApp({ type: 'status', id, tilstand: 'apner_fane' });
     }
   }
@@ -274,7 +284,7 @@
           GM_setValue('jarvis:status:' + OPPDRAG_ID, {
             tilstand: 'feil',
             t: Date.now(),
-            melding: 'Skriptet kjørte ikke inne i Antigravity-iframen (' + RAMMEVERT + '). Er skriptet oppdatert til 1.0.6?',
+            melding: 'Skriptet kjørte ikke inne i Antigravity-iframen (' + RAMMEVERT + '). Er skriptet oppdatert til 1.0.7?',
           });
         }
       });
