@@ -38,6 +38,7 @@ import {
   tolkBroMelding,
 } from './core/bro';
 import { lagKjoringMarkdown } from './core/kjoringExport';
+import { ordneSvarSteg } from './core/sisteSteg';
 import { lagRepoUrl } from './core/repoLenke';
 import { utenDuplikater } from './core/repoListe';
 import { lagNyStatusTekst } from './core/statusMal';
@@ -896,18 +897,16 @@ export default function App() {
     }
   }, [kjedeAktiv, config, stegListe, utvidelse, tjenesteMap, broFor, startAuto, utforKopierPrompt, kjoringId]);
 
-  // Siste steg med svar: vises utvidet i svarkolonnen, og kolonnen ruller dit når et nytt svar kommer
-  const sisteSvarNr = useMemo(() => {
-    const medSvar = stegListe.filter((s) => s.svar);
-    return medSvar.length > 0 ? medSvar[medSvar.length - 1].nummer : null;
-  }, [stegListe]);
+  // Siste steg med svar (sist oppdatert): låst øverst i svarkolonnen. Eldre steg ligger under.
+  const ordnet = useMemo(() => ordneSvarSteg(stegListe), [stegListe]);
+  const sisteSvarNr = ordnet.siste?.nummer ?? null;
+  const sisteSvarTid = ordnet.siste?.tidspunktSvar ?? null;
 
   useEffect(() => {
     if (sisteSvarNr === null) return;
-    document
-      .getElementById(`svar-kort-${sisteSvarNr}`)
-      ?.scrollIntoView({ block: 'start', behavior: 'smooth' });
-  }, [sisteSvarNr]);
+    document.querySelector('.jarvis-siste .jarvis-pre')?.scrollTo({ top: 0 });
+    document.querySelector('.jarvis-eldre')?.scrollTo({ top: 0 });
+  }, [sisteSvarNr, sisteSvarTid]);
 
   // Hurtigtast Alt+N — virker bare når appvinduet har fokus
   useEffect(() => {
@@ -982,6 +981,192 @@ export default function App() {
       });
     }
     setVedlegg((prev) => [...prev, ...nye]);
+  };
+
+  const visKort = (steg: StegTilstand) => {
+    const tjeneste = tjenesteMap.get(steg.tjenesteId);
+    const erSiste = steg.nummer === sisteSvarNr;
+    const utvidet = utvidedeKort[steg.nummer] ?? erSiste;
+    const erSyntese = steg.rolle === 'syntese';
+    return (
+      <article
+        key={steg.nummer}
+        id={`svar-kort-${steg.nummer}`}
+        className="jarvis-card"
+        style={{ borderLeftColor: tjeneste?.farge ?? 'var(--j-accent)' }}
+      >
+        <div className="jarvis-card-head">
+          <div className="jarvis-card-title">
+            <ServiceIcon
+              ikon={tjeneste?.ikon ?? 'bot'}
+              farge={tjeneste?.farge}
+            />
+            <span>
+              Steg {steg.nummer}: {tjeneste?.navn ?? steg.tjenesteId} (
+              {config?.roller?.[steg.rolle]?.navn ?? steg.rolle})
+            </span>
+          </div>
+          {steg.tidligereVersjoner && steg.tidligereVersjoner.length > 0 && (
+            <span className="jarvis-badge">
+              {steg.tidligereVersjoner.length} arkivert
+            </span>
+          )}
+        </div>
+
+        {steg.svar ? (
+          <>
+            {steg.manglerKjernen ? (
+              <div className="jarvis-banner warn">
+                <span>
+                  Mangler «Kjernen»-blokk i svaret. Eldre steg bør ha
+                  Kjernen for å spare plass.
+                </span>
+              </div>
+            ) : (
+              <div className="jarvis-kjernen-box">
+                <strong style={{ color: 'var(--j-accent)' }}>
+                  Kjernen:
+                </strong>
+                <div>{steg.kjernen}</div>
+              </div>
+            )}
+
+            {erSyntese &&
+              ((steg.enighet && steg.enighet.length > 0) ||
+                (steg.uenighet && steg.uenighet.length > 0)) && (
+                <div className="jarvis-stripe">
+                  {steg.enighet && steg.enighet.length > 0 && (
+                    <span className="jarvis-badge ok">
+                      Enighet: {steg.enighet.length}
+                    </span>
+                  )}
+                  {steg.uenighet && steg.uenighet.length > 0 && (
+                    <span className="jarvis-badge warn">
+                      Uenighet: {steg.uenighet.length}
+                    </span>
+                  )}
+                </div>
+              )}
+
+            {erSyntese && (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="jarvis-btn sm primary"
+                  onClick={() => {
+                    const forslag = trekkUtStatusForslag(steg.svar ?? '');
+                    void navigator.clipboard.writeText(forslag);
+                    setInfoMelding('status.md-forslag kopiert til utklippstavlen.');
+                  }}
+                >
+                  <ClipboardCopy size={13} />
+                  Kopier forslag
+                </button>
+                <button
+                  type="button"
+                  className="jarvis-btn sm"
+                  onClick={() => setVisStatusModal(true)}
+                >
+                  <FileText size={13} />
+                  Åpne status.md
+                </button>
+                {statusMd && (
+                  <button
+                    type="button"
+                    className="jarvis-btn sm"
+                    onClick={() =>
+                      setVisForslagDiff((prev) => ({
+                        ...prev,
+                        [steg.nummer]: !prev[steg.nummer],
+                      }))
+                    }
+                  >
+                    {visForslagDiff[steg.nummer] ? 'Skjul endringer' : 'Vis endringer mot status.md'}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {erSyntese && statusMd && visForslagDiff[steg.nummer] && (
+              <DiffVisning
+                diff={linjeDiff(statusMd.innhold, trekkUtStatusForslag(steg.svar ?? ''))}
+                ingenEndringer="Forslaget er likt gjeldende status.md."
+              />
+            )}
+
+            <div>
+              <button
+                type="button"
+                className="jarvis-btn sm"
+                onClick={() =>
+                  setUtvidedeKort((prev) => ({
+                    ...prev,
+                    [steg.nummer]: !utvidet,
+                  }))
+                }
+              >
+                {utvidet ? 'Skjul hele svaret' : 'Vis hele svaret'}
+              </button>
+            </div>
+
+            {utvidet && <div className="jarvis-pre">{steg.svar}</div>}
+
+            {(erSiste || utvidet) && (
+              <>
+              <div className="jarvis-chips" aria-label="Oppfølging">
+                {OPPFOLGING_KNAPPER.map((o) => (
+                  <button
+                    key={o.id}
+                    type="button"
+                    className="jarvis-btn sm"
+                    onClick={() => folgOpp(o.lagSporsmal, steg.kjernen)}
+                  >
+                    {o.navn}
+                  </button>
+                ))}
+              </div>
+  
+              <div className="jarvis-field">
+                <label htmlFor={`tenkning-${steg.nummer}`}>
+                  Tenkesammenfatning (valgfritt — lagres i nettleseren, sendes aldri videre)
+                </label>
+                <textarea
+                  id={`tenkning-${steg.nummer}`}
+                  className="jarvis-textarea"
+                  style={{ minHeight: 58 }}
+                  placeholder="Valgfri kort notis om modellens resonnement..."
+                  value={steg.tenkning ?? ''}
+                  onChange={(e) =>
+                    void oppdaterTenkning(steg.nummer, e.target.value)
+                  }
+                />
+              </div>
+              </>
+            )}
+          </>
+        ) : (
+          autoStatus[steg.nummer] ? (
+            <>
+              <p className="jarvis-hint">
+                <Zap size={12} /> {BRO_TILSTAND_TEKST[autoStatus[steg.nummer].tilstand]}
+                {autoStatus[steg.nummer].melding
+                  ? ` ${autoStatus[steg.nummer].melding}`
+                  : ''}
+              </p>
+              {autoStatus[steg.nummer].delvis && (
+                <div className="jarvis-pre jarvis-live">
+                  {autoStatus[steg.nummer].delvis}
+                </div>
+              )}
+            </>
+          ) : (
+            <p className="jarvis-hint">
+              Prompt kopiert. Venter på at du limer inn svaret med «Hent svar».
+            </p>
+          )
+        )}
+      </article>
+    );
   };
 
   return (
@@ -1587,192 +1772,16 @@ export default function App() {
               til venstre, kopier prompten, og trykk «Hent svar» når modellen er ferdig.
             </p>
           )}
-          <section className="jarvis-cards">
-            {/* Nyeste steg (og syntesen) øverst */}
-            {stegListe
-              .filter((s) => s.svar || s.status === 'kopiert')
-              .reverse()
-              .map((steg) => {
-                const tjeneste = tjenesteMap.get(steg.tjenesteId);
-                const utvidet = utvidedeKort[steg.nummer] ?? steg.nummer === sisteSvarNr;
-                const erSyntese = steg.rolle === 'syntese';
-                return (
-                  <article
-                    key={steg.nummer}
-                    id={`svar-kort-${steg.nummer}`}
-                    className="jarvis-card"
-                    style={{ borderLeftColor: tjeneste?.farge ?? 'var(--j-accent)' }}
-                  >
-                    <div className="jarvis-card-head">
-                      <div className="jarvis-card-title">
-                        <ServiceIcon
-                          ikon={tjeneste?.ikon ?? 'bot'}
-                          farge={tjeneste?.farge}
-                        />
-                        <span>
-                          Steg {steg.nummer}: {tjeneste?.navn ?? steg.tjenesteId} (
-                          {config.roller?.[steg.rolle]?.navn ?? steg.rolle})
-                        </span>
-                      </div>
-                      {steg.tidligereVersjoner && steg.tidligereVersjoner.length > 0 && (
-                        <span className="jarvis-badge">
-                          {steg.tidligereVersjoner.length} arkivert
-                        </span>
-                      )}
-                    </div>
-
-                    {steg.svar ? (
-                      <>
-                        {steg.manglerKjernen ? (
-                          <div className="jarvis-banner warn">
-                            <span>
-                              Mangler «Kjernen»-blokk i svaret. Eldre steg bør ha
-                              Kjernen for å spare plass.
-                            </span>
-                          </div>
-                        ) : (
-                          <div className="jarvis-kjernen-box">
-                            <strong style={{ color: 'var(--j-accent)' }}>
-                              Kjernen:
-                            </strong>
-                            <div>{steg.kjernen}</div>
-                          </div>
-                        )}
-
-                        {erSyntese &&
-                          ((steg.enighet && steg.enighet.length > 0) ||
-                            (steg.uenighet && steg.uenighet.length > 0)) && (
-                            <div className="jarvis-stripe">
-                              {steg.enighet && steg.enighet.length > 0 && (
-                                <span className="jarvis-badge ok">
-                                  Enighet: {steg.enighet.length}
-                                </span>
-                              )}
-                              {steg.uenighet && steg.uenighet.length > 0 && (
-                                <span className="jarvis-badge warn">
-                                  Uenighet: {steg.uenighet.length}
-                                </span>
-                              )}
-                            </div>
-                          )}
-
-                        {erSyntese && (
-                          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                            <button
-                              type="button"
-                              className="jarvis-btn sm primary"
-                              onClick={() => {
-                                const forslag = trekkUtStatusForslag(steg.svar ?? '');
-                                void navigator.clipboard.writeText(forslag);
-                                setInfoMelding('status.md-forslag kopiert til utklippstavlen.');
-                              }}
-                            >
-                              <ClipboardCopy size={13} />
-                              Kopier forslag
-                            </button>
-                            <button
-                              type="button"
-                              className="jarvis-btn sm"
-                              onClick={() => setVisStatusModal(true)}
-                            >
-                              <FileText size={13} />
-                              Åpne status.md
-                            </button>
-                            {statusMd && (
-                              <button
-                                type="button"
-                                className="jarvis-btn sm"
-                                onClick={() =>
-                                  setVisForslagDiff((prev) => ({
-                                    ...prev,
-                                    [steg.nummer]: !prev[steg.nummer],
-                                  }))
-                                }
-                              >
-                                {visForslagDiff[steg.nummer] ? 'Skjul endringer' : 'Vis endringer mot status.md'}
-                              </button>
-                            )}
-                          </div>
-                        )}
-
-                        {erSyntese && statusMd && visForslagDiff[steg.nummer] && (
-                          <DiffVisning
-                            diff={linjeDiff(statusMd.innhold, trekkUtStatusForslag(steg.svar ?? ''))}
-                            ingenEndringer="Forslaget er likt gjeldende status.md."
-                          />
-                        )}
-
-                        <div>
-                          <button
-                            type="button"
-                            className="jarvis-btn sm"
-                            onClick={() =>
-                              setUtvidedeKort((prev) => ({
-                                ...prev,
-                                [steg.nummer]: !utvidet,
-                              }))
-                            }
-                          >
-                            {utvidet ? 'Skjul hele svaret' : 'Vis hele svaret'}
-                          </button>
-                        </div>
-
-                        {utvidet && <div className="jarvis-pre">{steg.svar}</div>}
-
-                        <div className="jarvis-chips" aria-label="Oppfølging">
-                          {OPPFOLGING_KNAPPER.map((o) => (
-                            <button
-                              key={o.id}
-                              type="button"
-                              className="jarvis-btn sm"
-                              onClick={() => folgOpp(o.lagSporsmal, steg.kjernen)}
-                            >
-                              {o.navn}
-                            </button>
-                          ))}
-                        </div>
-
-                        <div className="jarvis-field">
-                          <label htmlFor={`tenkning-${steg.nummer}`}>
-                            Tenkesammenfatning (valgfritt — lagres i nettleseren, sendes aldri videre)
-                          </label>
-                          <textarea
-                            id={`tenkning-${steg.nummer}`}
-                            className="jarvis-textarea"
-                            style={{ minHeight: 58 }}
-                            placeholder="Valgfri kort notis om modellens resonnement..."
-                            value={steg.tenkning ?? ''}
-                            onChange={(e) =>
-                              void oppdaterTenkning(steg.nummer, e.target.value)
-                            }
-                          />
-                        </div>
-                      </>
-                    ) : (
-                      autoStatus[steg.nummer] ? (
-                        <>
-                          <p className="jarvis-hint">
-                            <Zap size={12} /> {BRO_TILSTAND_TEKST[autoStatus[steg.nummer].tilstand]}
-                            {autoStatus[steg.nummer].melding
-                              ? ` ${autoStatus[steg.nummer].melding}`
-                              : ''}
-                          </p>
-                          {autoStatus[steg.nummer].delvis && (
-                            <div className="jarvis-pre jarvis-live">
-                              {autoStatus[steg.nummer].delvis}
-                            </div>
-                          )}
-                        </>
-                      ) : (
-                        <p className="jarvis-hint">
-                          Prompt kopiert. Venter på at du limer inn svaret med «Hent svar».
-                        </p>
-                      )
-                    )}
-                  </article>
-                );
-              })}
-          </section>
+          {ordnet.siste && (
+            <section className="jarvis-siste" aria-label="Siste svar">
+              {visKort(ordnet.siste)}
+            </section>
+          )}
+          {ordnet.eldre.length > 0 && (
+            <section className="jarvis-cards jarvis-eldre" aria-label="Eldre steg">
+              {ordnet.eldre.map((steg) => visKort(steg))}
+            </section>
+          )}
           </aside>
         </div>
       )}
