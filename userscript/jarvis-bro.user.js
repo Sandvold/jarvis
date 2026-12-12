@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Jarvis-bro
 // @namespace    https://sandvold.github.io/jarvis/
-// @version      1.0.8
+// @version      1.0.9
 // @description  Lar Jarvis (sandvold.github.io/jarvis) sende prompter til Claude, Gemini, ChatGPT og Antigravity i dine vanlige innloggede faner, vente på svaret og hente det tilbake. Ingen API, ingen nøkler.
 // @match        https://sandvold.github.io/jarvis/*
 // @match        https://claude.ai/*
@@ -23,7 +23,7 @@
 (function () {
   'use strict';
 
-  const VERSJON = '1.0.8';
+  const VERSJON = '1.0.9';
 
   /** Hvilke nettsteder hver tjeneste hører til. Jarvis får aldri åpne andre adresser. */
   const TILLATTE = {
@@ -286,7 +286,7 @@
           GM_setValue('jarvis:status:' + OPPDRAG_ID, {
             tilstand: 'feil',
             t: Date.now(),
-            melding: 'Skriptet kjørte ikke inne i Antigravity-iframen (' + RAMMEVERT + '). Er skriptet oppdatert til 1.0.8?',
+            melding: 'Skriptet kjørte ikke inne i Antigravity-iframen (' + RAMMEVERT + '). Er skriptet oppdatert til 1.0.9?',
           });
         }
       });
@@ -508,16 +508,27 @@
     // Finner prompt-boblen (det innerste elementet som inneholder slutten av prompten), og samler alt som kommer etter den
     // oppover i treet, helt til skrivefeltet. Gir én kopi som kan gjøres om til markdown. Ingen klassenavn trengs.
     function etterPrompt(ctx, felt) {
-      if (!ctx.hale || ctx.hale.length < 20) return [];
       const f = felt && felt.isConnected ? felt : finnInput({ input: [] });
-      const treff = [];
-      dyp('body *').forEach((el) => {
-        if (el.tagName === 'SCRIPT' || el.tagName === 'STYLE' || (f && (f === el || f.contains(el) || el.contains(f)))) return;
-        if (!normalisert(el.textContent).includes(ctx.hale)) return;
-        const barnHarDet = Array.from(el.children).some((b) => normalisert(b.textContent).includes(ctx.hale));
-        if (!barnHarDet) treff.push(el);
-      });
-      const boble = treff[treff.length - 1];
+      const alle = dyp('body *').filter(
+        (el) => el.tagName !== 'SCRIPT' && el.tagName !== 'STYLE' && !(f && (f === el || f.contains(el) || el.contains(f))),
+      );
+      // Slutten av prompten først; er boblen avkortet, prøves starten (første treff, siden svaret kan sitere den)
+      const forsok = [
+        { merke: ctx.hale, siste: true },
+        { merke: ctx.snutter[0], siste: false },
+      ];
+      let boble = null;
+      for (const { merke, siste } of forsok) {
+        if (!merke || merke.length < 20) continue;
+        const treff = alle.filter((el) => {
+          if (!normalisert(el.textContent).includes(merke)) return false;
+          return !Array.from(el.children).some((b) => normalisert(b.textContent).includes(merke));
+        });
+        if (treff.length) {
+          boble = siste ? treff[treff.length - 1] : treff[0];
+          break;
+        }
+      }
       if (!boble) return [];
       const ut = document.createElement('div');
       let noed = boble;
@@ -550,7 +561,11 @@
     }
 
     function svarKandidater(S, ctx, felt) {
-      if (S.etterPrompt) return etterPrompt(ctx, felt);
+      if (S.etterPrompt) {
+        const r = etterPrompt(ctx, felt);
+        if (r.length) return r;
+        // Ingen boble funnet: prøv velgerne under som reserve
+      }
       for (const v of S.svar) {
         let liste = [];
         try {
