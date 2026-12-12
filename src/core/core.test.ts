@@ -13,6 +13,7 @@ import { linjeDiff, harEndringer } from './linjediff';
 import { parseStatusSeksjoner } from './statusSeksjoner';
 import { OPPFOLGING_KNAPPER } from './sporsmalMaler';
 import { malStorrelse } from './sizeMeter';
+import { ordneSvarSteg } from './sisteSteg';
 import type { Modus, Prosjekt, StatusMdData, StegTilstand, Tjeneste } from '../types';
 
 const prosjekt: Prosjekt = {
@@ -645,5 +646,47 @@ describe('status.md som seksjoner, linjediff og oppfølging', () => {
   it('oppfølgingsspørsmål siterer forrige Kjernen', () => {
     expect(OPPFOLGING_KNAPPER[0].lagSporsmal('Bruk statisk app')).toContain('> Bruk statisk app');
     expect(OPPFOLGING_KNAPPER[0].lagSporsmal('')).not.toContain('>');
+  });
+
+  describe('ordneSvarSteg', () => {
+    const lag = (nummer: number, ekstra: Partial<StegTilstand>): StegTilstand => ({
+      nummer,
+      tjenesteId: 'claude',
+      rolle: 'svarer',
+      kjorer: 'etter_forrige',
+      utforelse: 'manuell',
+      status: 'ferdig',
+      ...ekstra,
+    } as StegTilstand);
+
+    it('velger sist oppdaterte svar når alle har tidspunkt', () => {
+      const r = ordneSvarSteg([
+        lag(1, { svar: 'a', tidspunktSvar: '2026-12-12T10:05:00Z' }),
+        lag(2, { svar: 'b', tidspunktSvar: '2026-12-12T10:01:00Z' }),
+        lag(3, { svar: 'c', tidspunktSvar: '2026-12-12T10:02:00Z' }),
+      ]);
+      expect(r.siste?.nummer).toBe(1);
+      expect(r.eldre.map((s) => s.nummer)).toEqual([3, 2]);
+    });
+
+    it('faller tilbake til stegnummer når tidspunkt mangler (eldre kjøringer)', () => {
+      const r = ordneSvarSteg([
+        lag(1, { svar: 'a', tidspunktSvar: '2026-12-12T10:05:00Z' }),
+        lag(2, { svar: 'b' }),
+        lag(3, { svar: 'c' }),
+      ]);
+      expect(r.siste?.nummer).toBe(3);
+      expect(r.eldre.map((s) => s.nummer)).toEqual([2, 1]);
+    });
+
+    it('legger steg uten svar under siste svar', () => {
+      const r = ordneSvarSteg([
+        lag(1, { svar: 'a' }),
+        lag(2, { status: 'kopiert' }),
+        lag(3, { status: 'ikke_startet' }),
+      ]);
+      expect(r.siste?.nummer).toBe(1);
+      expect(r.eldre.map((s) => s.nummer)).toEqual([2]);
+    });
   });
 });
