@@ -39,6 +39,7 @@ import {
 } from './core/bro';
 import { lagKjoringMarkdown } from './core/kjoringExport';
 import { ordneSvarSteg } from './core/sisteSteg';
+import { finnTjenesteMal } from './core/tjenesteUrl';
 import { lagRepoUrl } from './core/repoLenke';
 import { utenDuplikater } from './core/repoListe';
 import { lagNyStatusTekst } from './core/statusMal';
@@ -125,11 +126,10 @@ function lagStegFraModus(modus: Modus): StegTilstand[] {
 
 function hentTjenesteUrl(
   tjeneste: Tjeneste | undefined,
-  prosjektId: string,
+  prosjekt: Pick<Prosjekt, 'id' | 'repo'> | undefined,
   harBro = false,
 ): string | undefined {
-  if (!tjeneste || (tjeneste.type !== 'web' && !harBro)) return undefined;
-  return tjeneste.urlPerProsjekt?.[prosjektId] ?? tjeneste.standardUrl;
+  return finnTjenesteMal(tjeneste, prosjekt, harBro).url;
 }
 
 function trekkUtStatusForslag(tekst: string): string {
@@ -749,13 +749,13 @@ export default function App() {
         lagOppdragMelding({
           id,
           tjeneste: bro,
-          url: hentTjenesteUrl(tjeneste, prosjektId, true),
+          url: hentTjenesteUrl(tjeneste, aktivtProsjekt, true),
           prompt: res.prompt,
         }),
         window.location.origin,
       );
     },
-    [aktivtProsjekt, utvidelse, tjenesteMap, broFor, byggForSteg, kjoringId, lagreMetaTilDisk, prosjektId],
+    [aktivtProsjekt, utvidelse, tjenesteMap, broFor, byggForSteg, kjoringId, lagreMetaTilDisk],
   );
 
   const onBroHendelse = useCallback(
@@ -1566,7 +1566,8 @@ export default function App() {
                 <tbody>
                   {stegListe.map((steg) => {
                     const tjeneste = tjenesteMap.get(steg.tjenesteId);
-                    const url = hentTjenesteUrl(tjeneste, prosjektId, Boolean(broFor(tjeneste)));
+                    const mal = finnTjenesteMal(tjeneste, aktivtProsjekt, Boolean(broFor(tjeneste)));
+                    const url = mal.url;
                     const stInfo = STATUS_TEKST[steg.status];
                     const bygg = byggForSteg(steg);
                     const roller = Object.keys(
@@ -1635,6 +1636,18 @@ export default function App() {
                             <span className={`jarvis-badge ${stInfo.cls}`}>
                               {stInfo.label}
                             </span>
+                            {mal.kilde !== 'ingen' && (
+                              <span
+                                className={`jarvis-badge ${mal.kilde === 'prosjekt' ? 'ok' : mal.kilde === 'mangler' ? 'warn' : ''}`}
+                                title={mal.url ?? 'Ingen URL funnet. Legg til urlPerProsjekt i data/config.json.'}
+                              >
+                                {mal.kilde === 'prosjekt'
+                                  ? 'Prosjekt-chat'
+                                  : mal.kilde === 'standard'
+                                    ? 'Generell chat'
+                                    : 'URL mangler'}
+                              </span>
+                            )}
                             <span
                               className={`jarvis-hint${
                                 autoStatus[steg.nummer]?.melding ? ' jarvis-feiltekst' : ''
