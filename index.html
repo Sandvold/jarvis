@@ -7,7 +7,7 @@
     <script>
       try {
         var t = localStorage.getItem('jarvis:tema');
-        if (!t) t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+        if (!t) t = 'dark'; // futuristisk mørk som standard
         document.documentElement.dataset.theme = t;
       } catch (e) {}
     </script>

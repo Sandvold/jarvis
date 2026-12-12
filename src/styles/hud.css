@@ -1,0 +1,299 @@
+/* Futuristisk «HUD»-lag for mørk modus. Bare utseende: ingen logikk.
+   Lys modus (data-theme="light") røres ikke. */
+
+:root:not([data-theme='light']) {
+  --hud-linje: rgba(56, 189, 248, 0.22);
+  --hud-linje-sterk: rgba(34, 211, 238, 0.7);
+  --hud-glass: linear-gradient(160deg, rgba(17, 30, 50, 0.78), rgba(8, 16, 28, 0.82));
+}
+
+:root:not([data-theme='light']) body {
+  background:
+    radial-gradient(1100px 520px at 50% -140px, rgba(34, 211, 238, 0.16), transparent 70%),
+    radial-gradient(800px 480px at 100% 30%, rgba(99, 102, 241, 0.1), transparent 70%),
+    radial-gradient(700px 420px at 0% 80%, rgba(14, 165, 233, 0.09), transparent 70%),
+    linear-gradient(rgba(56, 189, 248, 0.045) 1px, transparent 1px) 0 0 / 44px 44px,
+    linear-gradient(90deg, rgba(56, 189, 248, 0.045) 1px, transparent 1px) 0 0 / 44px 44px,
+    #050912;
+  background-attachment: fixed;
+}
+
+/* ---------- Topplinje ---------- */
+:root:not([data-theme='light']) .jarvis-header {
+  position: relative;
+  background: var(--hud-glass);
+  border: 1px solid var(--hud-linje);
+  border-radius: 18px;
+  backdrop-filter: blur(10px);
+  box-shadow:
+    0 0 0 1px rgba(34, 211, 238, 0.04) inset,
+    0 10px 40px rgba(2, 8, 20, 0.6),
+    0 0 36px rgba(34, 211, 238, 0.12);
+}
+:root:not([data-theme='light']) .jarvis-header::after {
+  content: '';
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  bottom: -1px;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--hud-linje-sterk), transparent);
+  filter: drop-shadow(0 0 6px rgba(34, 211, 238, 0.9));
+}
+
+:root:not([data-theme='light']) .jarvis-brand h1 {
+  font-size: 1.45rem;
+  font-weight: 700;
+  letter-spacing: 0.38em;
+  color: #e6fbff;
+  text-shadow:
+    0 0 10px rgba(34, 211, 238, 0.75),
+    0 0 28px rgba(34, 211, 238, 0.35);
+}
+:root:not([data-theme='light']) .jarvis-brand span {
+  font-family: var(--j-font-mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  color: rgba(125, 211, 252, 0.75);
+}
+
+/* Kjernen: logoen med roterende ringer */
+.jarvis-orb {
+  position: relative;
+  width: 46px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.jarvis-orb img {
+  position: relative;
+  z-index: 1;
+}
+:root:not([data-theme='light']) .jarvis-orb::before,
+:root:not([data-theme='light']) .jarvis-orb::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1.5px solid transparent;
+}
+:root:not([data-theme='light']) .jarvis-orb::before {
+  border-top-color: #22d3ee;
+  border-right-color: rgba(34, 211, 238, 0.35);
+  box-shadow: 0 0 14px rgba(34, 211, 238, 0.45);
+  animation: hud-spinn 6s linear infinite;
+}
+:root:not([data-theme='light']) .jarvis-orb::after {
+  inset: 6px;
+  border-bottom-color: #818cf8;
+  border-left-color: rgba(129, 140, 248, 0.3);
+  animation: hud-spinn 3.8s linear infinite reverse;
+}
+@keyframes hud-spinn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---------- Paneler og kort: glass med hjørnemerker ---------- */
+:root:not([data-theme='light']) .jarvis-panel,
+:root:not([data-theme='light']) .jarvis-card {
+  position: relative;
+  background: var(--hud-glass);
+  border: 1px solid var(--hud-linje);
+  border-radius: 14px;
+  backdrop-filter: blur(8px);
+  box-shadow:
+    0 8px 28px rgba(2, 8, 20, 0.5),
+    0 0 24px rgba(34, 211, 238, 0.06);
+}
+:root:not([data-theme='light']) .jarvis-panel::before,
+:root:not([data-theme='light']) .jarvis-panel::after {
+  content: '';
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  pointer-events: none;
+  border: 2px solid var(--hud-linje-sterk);
+  filter: drop-shadow(0 0 5px rgba(34, 211, 238, 0.8));
+}
+:root:not([data-theme='light']) .jarvis-panel::before {
+  top: -1px;
+  left: -1px;
+  border-right: 0;
+  border-bottom: 0;
+  border-top-left-radius: 14px;
+}
+:root:not([data-theme='light']) .jarvis-panel::after {
+  right: -1px;
+  bottom: -1px;
+  border-left: 0;
+  border-top: 0;
+  border-bottom-right-radius: 14px;
+}
+
+:root:not([data-theme='light']) .jarvis-panel h2,
+:root:not([data-theme='light']) .jarvis-hoyre-tittel {
+  font-family: var(--j-font-mono);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: #67e8f9;
+  text-shadow: 0 0 10px rgba(34, 211, 238, 0.55);
+}
+:root:not([data-theme='light']) .jarvis-field label {
+  font-family: var(--j-font-mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: rgba(125, 211, 252, 0.8);
+}
+
+/* ---------- Felt ---------- */
+:root:not([data-theme='light']) .jarvis-textarea,
+:root:not([data-theme='light']) .jarvis-select,
+:root:not([data-theme='light']) .jarvis-input,
+:root:not([data-theme='light']) select,
+:root:not([data-theme='light']) input[type='text'] {
+  background: rgba(4, 10, 20, 0.72);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  border-radius: 10px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+:root:not([data-theme='light']) .jarvis-textarea:focus,
+:root:not([data-theme='light']) select:focus,
+:root:not([data-theme='light']) input[type='text']:focus {
+  outline: none;
+  border-color: var(--hud-linje-sterk);
+  box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.14), 0 0 18px rgba(34, 211, 238, 0.25);
+}
+
+/* ---------- Knapper ---------- */
+:root:not([data-theme='light']) .jarvis-btn {
+  background: linear-gradient(180deg, rgba(20, 38, 62, 0.85), rgba(10, 20, 36, 0.9));
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  border-radius: 10px;
+  transition: border-color 0.15s, box-shadow 0.15s, transform 0.1s;
+}
+:root:not([data-theme='light']) .jarvis-btn:hover:not(:disabled) {
+  border-color: var(--hud-linje-sterk);
+  box-shadow: 0 0 16px rgba(34, 211, 238, 0.35);
+}
+:root:not([data-theme='light']) .jarvis-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+:root:not([data-theme='light']) .jarvis-btn.primary {
+  background: linear-gradient(180deg, #22d3ee, #0ea5e9);
+  color: #031018;
+  border-color: #67e8f9;
+  font-weight: 700;
+  box-shadow: 0 0 20px rgba(34, 211, 238, 0.45);
+}
+:root:not([data-theme='light']) .jarvis-btn.primary:hover:not(:disabled) {
+  box-shadow: 0 0 30px rgba(34, 211, 238, 0.75);
+}
+
+/* ---------- Merker ---------- */
+:root:not([data-theme='light']) .jarvis-badge {
+  font-family: var(--j-font-mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+:root:not([data-theme='light']) .jarvis-badge.ok {
+  box-shadow: 0 0 10px rgba(52, 211, 153, 0.35);
+}
+:root:not([data-theme='light']) .jarvis-badge.info {
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.35);
+}
+:root:not([data-theme='light']) .jarvis-badge.danger {
+  box-shadow: 0 0 10px rgba(248, 113, 113, 0.35);
+}
+
+/* Svar-kort: lysende kant som viser at tjenesten er «på» */
+:root:not([data-theme='light']) .jarvis-card {
+  border-left-width: 3px;
+}
+:root:not([data-theme='light']) .jarvis-siste {
+  box-shadow:
+    0 0 0 1px rgba(34, 211, 238, 0.25) inset,
+    0 0 34px rgba(34, 211, 238, 0.16);
+}
+
+/* ---------- Statuslinje nederst ---------- */
+.jarvis-statuslinje {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  padding: 7px 20px;
+  font-family: var(--j-font-mono);
+  font-size: 0.7rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--j-text-muted);
+  background: rgba(4, 9, 18, 0.86);
+  border-top: 1px solid var(--j-border);
+  backdrop-filter: blur(8px);
+}
+.jarvis-statuslinje > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.jarvis-statuslinje b {
+  color: var(--j-text);
+  font-weight: 600;
+}
+.jarvis-statuslinje .prikk {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--j-text-dim);
+}
+.jarvis-statuslinje .prikk.ok {
+  background: #34d399;
+  box-shadow: 0 0 8px #34d399;
+}
+.jarvis-statuslinje .prikk.kjorer {
+  background: #22d3ee;
+  box-shadow: 0 0 10px #22d3ee;
+  animation: hud-puls 1.1s ease-in-out infinite;
+}
+.jarvis-statuslinje .prikk.feil {
+  background: #f87171;
+  box-shadow: 0 0 8px #f87171;
+}
+.jarvis-statuslinje .mellom {
+  margin-left: auto;
+}
+@keyframes hud-puls {
+  50% {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+}
+@media (max-width: 760px) {
+  .jarvis-statuslinje .skjul-smal {
+    display: none;
+  }
+}
+:root[data-theme='light'] .jarvis-statuslinje {
+  background: rgba(255, 255, 255, 0.92);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .jarvis-orb::before,
+  .jarvis-orb::after,
+  .jarvis-statuslinje .prikk.kjorer {
+    animation: none !important;
+  }
+}

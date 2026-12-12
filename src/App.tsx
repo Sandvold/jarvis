@@ -44,6 +44,7 @@ import { lagRepoUrl } from './core/repoLenke';
 import { utenDuplikater } from './core/repoListe';
 import { lagNyStatusTekst } from './core/statusMal';
 import { parseEnighetOgUenighet, parseKjernen } from './core/kjernenParser';
+import { StatusLinje } from './StatusLinje';
 import { byggPrompt, type KuttValg } from './core/promptBuilder';
 import { OPPFOLGING_KNAPPER, SPORSMAL_MALER } from './core/sporsmalMaler';
 import {
@@ -1173,7 +1174,9 @@ export default function App() {
     <div className="jarvis-shell">
       <header className="jarvis-header">
         <div className="jarvis-brand">
-          <img src="./icon.svg" alt="Jarvis" width={32} height={32} />
+          <div className="jarvis-orb">
+            <img src="./icon.svg" alt="Jarvis" width={30} height={30} />
+          </div>
           <div>
             <h1>JARVIS</h1>
             <span>KI-arbeidsbord · v1</span>
@@ -2093,6 +2096,12 @@ export default function App() {
           </div>
         </div>
       )}
+      <StatusLinje
+        broVersjon={utvidelse?.versjon ?? broSett}
+        kjedeAktiv={kjedeAktiv}
+        modus={aktivModus?.navn ?? '–'}
+        harFeil={Object.values(autoStatus).some((a) => a.tilstand === 'feil')}
+      />
     </div>
   );
 }
