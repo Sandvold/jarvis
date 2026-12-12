@@ -14,6 +14,7 @@ import { parseStatusSeksjoner } from './statusSeksjoner';
 import { OPPFOLGING_KNAPPER } from './sporsmalMaler';
 import { malStorrelse } from './sizeMeter';
 import { ordneSvarSteg } from './sisteSteg';
+import { finnTjenesteMal } from './tjenesteUrl';
 import type { Modus, Prosjekt, StatusMdData, StegTilstand, Tjeneste } from '../types';
 
 const prosjekt: Prosjekt = {
@@ -687,6 +688,39 @@ describe('status.md som seksjoner, linjediff og oppfølging', () => {
       ]);
       expect(r.siste?.nummer).toBe(1);
       expect(r.eldre.map((s) => s.nummer)).toEqual([2]);
+    });
+  });
+
+  describe('finnTjenesteMal', () => {
+    const med = (urlPerProsjekt?: Record<string, string>, standardUrl?: string): Tjeneste => ({
+      ...claude,
+      standardUrl,
+      urlPerProsjekt,
+    });
+
+    it('bruker prosjekt-URL på prosjekt-id', () => {
+      const m = finnTjenesteMal(med({ eksempel: 'https://claude.ai/project/1' }, 'https://claude.ai/new'), { id: 'eksempel' });
+      expect(m).toEqual({ url: 'https://claude.ai/project/1', kilde: 'prosjekt' });
+    });
+
+    it('slår opp repo:eier/navn når id ikke finnes', () => {
+      const m = finnTjenesteMal(
+        med({ 'repo:Sandvold/jarvis': 'https://claude.ai/project/2' }, 'https://claude.ai/new'),
+        { id: 'eksempel', repo: 'https://github.com/Sandvold/jarvis' },
+      );
+      expect(m.kilde).toBe('prosjekt');
+      expect(m.url).toBe('https://claude.ai/project/2');
+    });
+
+    it('regner URL lik standard som generell chat', () => {
+      const m = finnTjenesteMal(med({ eksempel: 'https://claude.ai/new' }, 'https://claude.ai/new'), { id: 'eksempel' });
+      expect(m.kilde).toBe('standard');
+    });
+
+    it('melder mangler uten URL, og ingen for lokal tjeneste uten bro', () => {
+      expect(finnTjenesteMal(med(), { id: 'x' }).kilde).toBe('mangler');
+      expect(finnTjenesteMal({ ...claude, type: 'lokal' }, { id: 'x' }).kilde).toBe('ingen');
+      expect(finnTjenesteMal({ ...claude, type: 'lokal', standardUrl: 'https://a' }, { id: 'x' }, true).kilde).toBe('standard');
     });
   });
 });
