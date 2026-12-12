@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Jarvis-bro
 // @namespace    https://sandvold.github.io/jarvis/
-// @version      1.0.7
+// @version      1.0.8
 // @description  Lar Jarvis (sandvold.github.io/jarvis) sende prompter til Claude, Gemini, ChatGPT og Antigravity i dine vanlige innloggede faner, vente på svaret og hente det tilbake. Ingen API, ingen nøkler.
 // @match        https://sandvold.github.io/jarvis/*
 // @match        https://claude.ai/*
@@ -23,7 +23,7 @@
 (function () {
   'use strict';
 
-  const VERSJON = '1.0.7';
+  const VERSJON = '1.0.8';
 
   /** Hvilke nettsteder hver tjeneste hører til. Jarvis får aldri åpne andre adresser. */
   const TILLATTE = {
@@ -110,6 +110,8 @@
         'button[type="submit"]',
       ],
       stopp: ['button[aria-label*="Stop"i]', 'button[aria-label*="Cancel"i]'],
+      // Svaret finnes ved å se hva som står etter prompt-boblen, siden klassenavnene ikke er kjent
+      etterPrompt: true,
       // Hvis det ikke finnes noe skrivefelt (startsiden), trykkes en knapp med denne teksten først
       nyChatTekst: /new conversation|ny samtale|new chat|ny chat/i,
       svar: [
@@ -284,7 +286,7 @@
           GM_setValue('jarvis:status:' + OPPDRAG_ID, {
             tilstand: 'feil',
             t: Date.now(),
-            melding: 'Skriptet kjørte ikke inne i Antigravity-iframen (' + RAMMEVERT + '). Er skriptet oppdatert til 1.0.7?',
+            melding: 'Skriptet kjørte ikke inne i Antigravity-iframen (' + RAMMEVERT + '). Er skriptet oppdatert til 1.0.8?',
           });
         }
       });
@@ -332,6 +334,7 @@
         );
 
         let sistTekst = '';
+        let sistNokkel = '';
         let sistEndret = Date.now();
         let sistRapport = 0;
         let sattStopp = false;
@@ -347,15 +350,18 @@
 
           const kandidater = svarKandidater(S, ctx, skrevetI);
           const el = kandidater[kandidater.length - 1] || null;
-          const tekst = el ? htmlTilMarkdown(el) : '';
+          const rå = el ? htmlTilMarkdown(el) : '';
+          const tekst = S.etterPrompt ? renskUI(rå) : rå;
+          const endringsNokkel = S.etterPrompt && el ? normalisert(el.textContent) : tekst;
           const stopper = Boolean(finnStopp(S));
           if (stopper) sattStopp = true;
           const pagar = stopper || (S.pagar && el ? S.pagar(el) : false);
 
-          if (tekst !== sistTekst) {
-            sistTekst = tekst;
+          if (endringsNokkel !== sistNokkel) {
+            sistNokkel = endringsNokkel;
             sistEndret = Date.now();
           }
+          sistTekst = tekst;
           if (tekst && Date.now() - sistRapport > 1000) {
             sistRapport = Date.now();
             rapport('svarer', { tegn: tekst.length, delvis: tekst });
@@ -496,15 +502,55 @@
           // hopp over ugyldig velger
         }
       }
-      return { snutter: [n.slice(0, 60), n.slice(150, 210)].filter((x) => x.length >= 30), baseline };
+      return { snutter: [n.slice(0, 60), n.slice(150, 210)].filter((x) => x.length >= 30), baseline, hale: n.slice(-50) };
     }
 
+    // Finner prompt-boblen (det innerste elementet som inneholder slutten av prompten), og samler alt som kommer etter den
+    // oppover i treet, helt til skrivefeltet. Gir én kopi som kan gjøres om til markdown. Ingen klassenavn trengs.
+    function etterPrompt(ctx, felt) {
+      if (!ctx.hale || ctx.hale.length < 20) return [];
+      const f = felt && felt.isConnected ? felt : finnInput({ input: [] });
+      const treff = [];
+      dyp('body *').forEach((el) => {
+        if (el.tagName === 'SCRIPT' || el.tagName === 'STYLE' || (f && (f === el || f.contains(el) || el.contains(f)))) return;
+        if (!normalisert(el.textContent).includes(ctx.hale)) return;
+        const barnHarDet = Array.from(el.children).some((b) => normalisert(b.textContent).includes(ctx.hale));
+        if (!barnHarDet) treff.push(el);
+      });
+      const boble = treff[treff.length - 1];
+      if (!boble) return [];
+      const ut = document.createElement('div');
+      let noed = boble;
+      let stopp = false;
+      while (noed && noed !== document.body && !stopp) {
+        for (let s2 = noed.nextElementSibling; s2; s2 = s2.nextElementSibling) {
+          if (f && (s2 === f || s2.contains(f))) {
+            stopp = true;
+            break;
+          }
+          ut.appendChild(s2.cloneNode(true));
+        }
+        noed = noed.parentElement;
+      }
+      return normalisert(ut.textContent) ? [ut] : [];
+    }
+    // Fjerner grensesnitt-støy som ikke er en del av svaret
+    function renskUI(tekst) {
+      const STOY = /^(worked for .*|working.*|thought for .*|just now|\d+\s*(s|sec|secs|m|min|mins|h|hr)\s*ago|show (more|less)|copy|ask anything.*|good response|bad response|retry)$/i;
+      return tekst
+        .split('\n')
+        .filter((l) => !STOY.test(l.replace(/[*_`>\s]+/g, ' ').trim()))
+        .join('\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+    }
     function lignerPrompten(el, ctx) {
       const t = normalisert(el.textContent || '');
       return ctx.snutter.some((snutt) => t.includes(snutt));
     }
 
     function svarKandidater(S, ctx, felt) {
+      if (S.etterPrompt) return etterPrompt(ctx, felt);
       for (const v of S.svar) {
         let liste = [];
         try {
