@@ -8,6 +8,7 @@ import {
   ExternalLink,
   FileText,
   History,
+  MoreHorizontal,
   Moon,
   Play,
   Plus,
@@ -1213,7 +1214,7 @@ export default function App() {
                 : 'Installer Jarvis-bro'}
             </a>
           )}
-          {nesteHandling && (
+          {nesteHandling && !utvidelse && (
             <button
               type="button"
               className="jarvis-btn primary"
@@ -1224,69 +1225,72 @@ export default function App() {
               {nesteHandling.label} (Alt+N)
             </button>
           )}
-          {statusMd && (
-            <button
-              type="button"
-              className="jarvis-btn"
-              onClick={() => setVisStatusModal(true)}
-            >
-              <FileText size={15} />
-              Åpne status.md
-            </button>
-          )}
-          {aktivtProsjekt && lagRepoUrl(aktivtProsjekt) && (
-            <a
-              className="jarvis-btn"
-              href={lagRepoUrl(aktivtProsjekt)}
-              target="_blank"
-              rel="noreferrer noopener"
-            >
-              <ExternalLink size={15} />
-              Åpne repo
-            </a>
-          )}
           <button type="button" className="jarvis-btn" onClick={startNyKjoring}>
             <RefreshCw size={15} />
             Ny kjøring
           </button>
-          <button
-            type="button"
-            className="jarvis-btn"
-            onClick={() => void apneHistorikk()}
-            disabled={!aktivtProsjekt}
-            title="Åpne tidligere kjøringer lagret i nettleseren"
-          >
-            <History size={15} />
-            Historikk
-          </button>
-          <button
-            type="button"
-            className="jarvis-btn"
-            onClick={byttTema}
-            aria-label={tema === 'light' ? 'Bytt til mørk modus' : 'Bytt til lys modus'}
-            title={tema === 'light' ? 'Mørk modus' : 'Lys modus'}
-          >
-            {tema === 'light' ? <Moon size={15} /> : <Sun size={15} />}
-          </button>
-          <button
-            type="button"
-            className="jarvis-btn"
-            onClick={() => void kopierKjoring()}
-            title="Kopierer spørsmålet og alle svar som markdown"
-          >
-            <ClipboardCopy size={15} />
-            Kopier kjøring
-          </button>
-          <button
-            type="button"
-            className="jarvis-btn"
-            onClick={() => void lastPaNytt()}
-            disabled={laster}
-            title="Henter config, maler og status.md på nytt fra GitHub"
-          >
-            <CloudDownload size={15} />
-            Last på nytt
-          </button>
+          <details className="jarvis-meny">
+            <summary className="jarvis-btn" aria-label="Flere valg" title="Flere valg">
+              <MoreHorizontal size={15} />
+            </summary>
+            <div className="jarvis-meny-liste">
+              {statusMd && (
+                <button type="button" className="jarvis-btn" onClick={() => setVisStatusModal(true)}>
+                  <FileText size={15} />
+                  Åpne status.md
+                </button>
+              )}
+              {aktivtProsjekt && lagRepoUrl(aktivtProsjekt) && (
+                <a
+                  className="jarvis-btn"
+                  href={lagRepoUrl(aktivtProsjekt)}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                >
+                  <ExternalLink size={15} />
+                  Åpne repo
+                </a>
+              )}
+              <button
+                type="button"
+                className="jarvis-btn"
+                onClick={() => void apneHistorikk()}
+                disabled={!aktivtProsjekt}
+                title="Åpne tidligere kjøringer lagret i nettleseren"
+              >
+                <History size={15} />
+                Historikk
+              </button>
+              <button
+                type="button"
+                className="jarvis-btn"
+                onClick={() => void kopierKjoring()}
+                title="Kopierer spørsmålet og alle svar som markdown"
+              >
+                <ClipboardCopy size={15} />
+                Kopier kjøring
+              </button>
+              <button
+                type="button"
+                className="jarvis-btn"
+                onClick={byttTema}
+                aria-label={tema === 'light' ? 'Bytt til mørk modus' : 'Bytt til lys modus'}
+              >
+                {tema === 'light' ? <Moon size={15} /> : <Sun size={15} />}
+                {tema === 'light' ? 'Mørk modus' : 'Lys modus'}
+              </button>
+              <button
+                type="button"
+                className="jarvis-btn"
+                onClick={() => void lastPaNytt()}
+                disabled={laster}
+                title="Henter config, maler og status.md på nytt fra GitHub"
+              >
+                <CloudDownload size={15} />
+                Last på nytt
+              </button>
+            </div>
+          </details>
         </div>
       </header>
 
@@ -1410,13 +1414,8 @@ export default function App() {
                 </select>
               </div>
 
-              <div className="jarvis-field">
-                <label>status.md-versjon</label>
-                <div className="jarvis-input" style={{ color: 'var(--j-text-muted)' }}>
-                  {statusMd?.versjonId ?? '—'}
-                </div>
-              </div>
             </div>
+            <p className="jarvis-hint jarvis-statusversjon">status.md: {statusMd?.versjonId ?? '—'}</p>
 
             <div className="jarvis-field" style={{ marginBottom: 12 }}>
               <label htmlFor="sporsmal-felt">Spørsmål / oppgave</label>
@@ -1426,6 +1425,12 @@ export default function App() {
                 placeholder="Skriv spørsmålet eller problemet du vil kjøre gjennom arbeidsbordet..."
                 value={sporsmal}
                 onChange={(e) => setSporsmal(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && utvidelse && !kjedeAktiv && nesteHandling) {
+                    e.preventDefault();
+                    startKjede();
+                  }
+                }}
               />
               <div className="jarvis-chips" aria-label="Spørsmålsmaler">
                 {SPORSMAL_MALER.map((m) => (
@@ -1441,9 +1446,12 @@ export default function App() {
               </div>
             </div>
 
-            <div className="jarvis-field">
-              <label>Tekstvedlegg (sendes kun til web-tjenester, aldri til lokale agenter)</label>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+            <details className="jarvis-vedlegg-details" open={vedlegg.length > 0 || visVedleggForm}>
+              <summary>
+                Tekstvedlegg{vedlegg.length > 0 ? ` (${vedlegg.length})` : ''}
+                <span className="jarvis-hint"> · sendes kun til web-tjenester</span>
+              </summary>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginTop: 8 }}>
                 <label className="jarvis-btn sm" style={{ cursor: 'pointer' }}>
                   <Plus size={14} />
                   Last inn tekstfil
@@ -1547,12 +1555,29 @@ export default function App() {
                   ))}
                 </div>
               )}
-            </div>
+            </details>
           </section>
 
           {/* Stegtabell */}
           <section className="jarvis-panel">
-            <h2>Steg i kjøringen</h2>
+            <details className="jarvis-steg-details" open={!utvidelse}>
+            <summary className="jarvis-steg-summary">
+              <span className="jarvis-steg-tittel">Kjeden</span>
+              <span className="jarvis-stegbrikker">
+                {stegListe.map((st) => {
+                  const t = tjenesteMap.get(st.tjenesteId);
+                  const info = STATUS_TEKST[st.status];
+                  const auto = autoStatus[st.nummer];
+                  const cls = st.kjorer === 'av' ? 'av' : auto?.tilstand === 'feil' ? 'danger' : info.cls;
+                  return (
+                    <span key={st.nummer} className={`jarvis-stegbrikke ${cls}`} title={auto ? BRO_TILSTAND_TEKST[auto.tilstand] : info.label}>
+                      {st.nummer} {t?.navn ?? st.tjenesteId}
+                    </span>
+                  );
+                })}
+              </span>
+              <span className="jarvis-hint">Rediger</span>
+            </summary>
             <div className="jarvis-table-wrap">
               <table className="jarvis-table">
                 <thead>
@@ -1690,15 +1715,17 @@ export default function App() {
                         </td>
                         <td>
                           <div className="jarvis-actions-cell">
-                            <button
-                              type="button"
-                              className="jarvis-btn sm primary"
-                              disabled={steg.kjorer === 'av'}
-                              onClick={() => void utforKopierPrompt(steg.nummer)}
-                            >
-                              <ClipboardCopy size={13} />
-                              Kopier prompt
-                            </button>
+                            {(!utvidelse || !broFor(tjeneste) || autoStatus[steg.nummer]?.tilstand === 'feil') && (
+                              <button
+                                type="button"
+                                className="jarvis-btn sm"
+                                disabled={steg.kjorer === 'av'}
+                                onClick={() => void utforKopierPrompt(steg.nummer)}
+                              >
+                                <ClipboardCopy size={13} />
+                                Kopier prompt
+                              </button>
+                            )}
                             {broFor(tjeneste) && utvidelse && steg.kjorer !== 'av' && (
                               <button
                                 type="button"
@@ -1708,10 +1735,10 @@ export default function App() {
                                 title="Sender prompten til tjenesten i en ny fane og henter svaret automatisk"
                               >
                                 <Zap size={13} />
-                                Send automatisk
+                                {autoStatus[steg.nummer]?.tilstand === 'feil' ? 'Prøv igjen' : 'Send automatisk'}
                               </button>
                             )}
-                            {url && (
+                            {url && (!utvidelse || !broFor(tjeneste)) && (
                               <a
                                 className="jarvis-btn sm"
                                 href={url}
@@ -1722,23 +1749,27 @@ export default function App() {
                                 Åpne
                               </a>
                             )}
-                            <button
-                              type="button"
-                              className="jarvis-btn sm"
-                              disabled={steg.kjorer === 'av'}
-                              onClick={() => void apneHentSvarModal(steg.nummer)}
-                            >
-                              <ClipboardPaste size={13} />
-                              Hent svar
-                            </button>
-                            <button
-                              type="button"
-                              className="jarvis-btn sm"
-                              onClick={() => void hoppOverSteg(steg.nummer)}
-                            >
-                              <SkipForward size={13} />
-                              Hopp over
-                            </button>
+                            {(!utvidelse || !broFor(tjeneste) || autoStatus[steg.nummer]?.tilstand === 'feil') && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="jarvis-btn sm"
+                                  disabled={steg.kjorer === 'av'}
+                                  onClick={() => void apneHentSvarModal(steg.nummer)}
+                                >
+                                  <ClipboardPaste size={13} />
+                                  Hent svar
+                                </button>
+                                <button
+                                  type="button"
+                                  className="jarvis-btn sm"
+                                  onClick={() => void hoppOverSteg(steg.nummer)}
+                                >
+                                  <SkipForward size={13} />
+                                  Hopp over
+                                </button>
+                              </>
+                            )}
                             <button
                               type="button"
                               className="jarvis-btn sm"
@@ -1767,6 +1798,7 @@ export default function App() {
                 Legg til steg
               </button>
             </div>
+            </details>
           </section>
 
           </div>
@@ -1784,8 +1816,9 @@ export default function App() {
           </h2>
           {stegListe.every((s) => !s.svar && s.status !== 'kopiert') && (
             <p className="jarvis-hint jarvis-tom">
-              Svarene dukker opp her etter hvert som du henter dem fra kjeden. Skriv spørsmålet
-              til venstre, kopier prompten, og trykk «Hent svar» når modellen er ferdig.
+              {utvidelse
+                ? 'Skriv spørsmålet, velg modus og trykk «Kjør kjeden» (Ctrl+Enter). Svarene dukker opp her etter hvert.'
+                : 'Svarene dukker opp her etter hvert som du henter dem fra kjeden. Skriv spørsmålet til venstre, kopier prompten, og trykk «Hent svar» når modellen er ferdig.'}
             </p>
           )}
           {ordnet.siste && (
