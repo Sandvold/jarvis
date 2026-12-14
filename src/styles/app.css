@@ -487,10 +487,10 @@ textarea {
 
 .jarvis-venstre .jarvis-table tr {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr);
+  grid-template-columns: 24px minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1fr);
   gap: 8px;
   align-items: center;
-  padding: 10px 0;
+  padding: 12px 0;
   border-bottom: 1px solid var(--j-border);
 }
 
@@ -500,29 +500,21 @@ textarea {
   min-width: 0;
 }
 
-.jarvis-venstre .jarvis-table td:nth-child(5),
-.jarvis-venstre .jarvis-table td:nth-child(6) {
-  grid-column: 2 / -1;
-}
-
 .jarvis-venstre .jarvis-table td:nth-child(5) {
+  grid-column: 2 / 4;
   grid-row: 2;
 }
 
 .jarvis-venstre .jarvis-table td:nth-child(6) {
-  grid-row: 3;
-}
-
-.jarvis-venstre .jarvis-table td:nth-child(6) > div {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
+  grid-column: 4 / -1;
+  grid-row: 2;
+  justify-self: end;
+  text-align: right;
 }
 
 .jarvis-venstre .jarvis-table td:nth-child(7) {
-  grid-column: 1 / -1;
-  grid-row: 4;
+  grid-column: 2 / -1;
+  grid-row: 3;
 }
 
 .jarvis-venstre .jarvis-table .jarvis-select {
@@ -739,4 +731,37 @@ textarea {
 .jarvis-header {
   position: relative;
   z-index: 40;
+}
+
+.jarvis-steg-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.jarvis-meta-tag {
+  font-size: 0.74rem;
+  color: var(--j-text-muted);
+}
+
+.jarvis-steg-storrelse {
+  white-space: nowrap;
+}
+
+.jarvis-btn.jarvis-chip {
+  border-radius: 999px;
+  border-style: dashed;
+  color: var(--j-text-muted);
+  background: transparent;
+}
+
+.jarvis-btn.jarvis-chip:hover:not(:disabled) {
+  border-style: solid;
+  color: var(--j-text);
+}
+
+.jarvis-steg-details:not([open]) .jarvis-steg-toggle .tekst-apen,
+.jarvis-steg-details[open] .jarvis-steg-toggle .tekst-lukket {
+  display: none;
 }

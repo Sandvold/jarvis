@@ -84,33 +84,33 @@ const LS_TEMA = 'jarvis:tema';
 
 const STATUS_TEKST: Record<StegStatus, { label: string; hint: string; cls: string }> = {
   ikke_startet: {
-    label: 'Kopier prompten',
-    hint: 'Klar til å kopiere prompt til utklippstavlen.',
+    label: 'Klar',
+    hint: '',
     cls: '',
   },
   kopiert: {
     label: 'Venter på svar',
-    hint: 'Lim inn i tjenesten og kopier svaret.',
+    hint: 'Lim inn i tjenesten og hent svaret.',
     cls: 'info',
   },
   venter_pa_svar: {
     label: 'Venter på svar',
-    hint: 'Lim inn i tjenesten og kopier svaret.',
+    hint: 'Lim inn i tjenesten og hent svaret.',
     cls: 'info',
   },
   svar_mottatt: {
     label: 'Svar mottatt',
-    hint: 'Svar hentet; klar for neste steg.',
+    hint: '',
     cls: 'ok',
   },
   fullfort: {
     label: 'Fullført',
-    hint: 'Lagret i nettleseren.',
+    hint: '',
     cls: 'ok',
   },
   hoppet_over: {
     label: 'Hoppet over',
-    hint: 'Utelatt fra denne kjøringen.',
+    hint: '',
     cls: 'warn',
   },
 };
@@ -1437,10 +1437,11 @@ export default function App() {
                   <button
                     key={m.id}
                     type="button"
-                    className="jarvis-btn sm"
+                    className="jarvis-btn sm jarvis-chip"
+                    title="Sett inn spørsmålsmal i feltet over"
                     onClick={() => brukMal(m.tekst)}
                   >
-                    {m.navn}
+                    + {m.navn}
                   </button>
                 ))}
               </div>
@@ -1576,7 +1577,10 @@ export default function App() {
                   );
                 })}
               </span>
-              <span className="jarvis-hint">Rediger</span>
+              <span className="jarvis-hint jarvis-steg-toggle">
+                <span className="tekst-lukket">Rediger</span>
+                <span className="tekst-apen">Skjul</span>
+              </span>
             </summary>
             <div className="jarvis-table-wrap">
               <table className="jarvis-table">
@@ -1660,13 +1664,23 @@ export default function App() {
                           </select>
                         </td>
                         <td>
-                          <div className="jarvis-status-pill">
-                            <span className={`jarvis-badge ${stInfo.cls}`}>
-                              {stInfo.label}
-                            </span>
+                          <div className="jarvis-steg-meta">
+                            {steg.status !== 'ikke_startet' ? (
+                              <span className={`jarvis-badge ${stInfo.cls}`}>
+                                {stInfo.label}
+                              </span>
+                            ) : (
+                              <span className="jarvis-meta-tag">Klar</span>
+                            )}
                             {mal.kilde !== 'ingen' && (
                               <span
-                                className={`jarvis-badge ${mal.kilde === 'prosjekt' ? 'ok' : mal.kilde === 'mangler' ? 'warn' : ''}`}
+                                className={
+                                  mal.kilde === 'prosjekt'
+                                    ? 'jarvis-badge ok'
+                                    : mal.kilde === 'mangler'
+                                      ? 'jarvis-badge warn'
+                                      : 'jarvis-meta-tag'
+                                }
                                 title={mal.url ?? 'Ingen URL funnet. Legg til urlPerProsjekt i data/config.json.'}
                               >
                                 {mal.kilde === 'prosjekt'
@@ -1676,39 +1690,44 @@ export default function App() {
                                     : 'URL mangler'}
                               </span>
                             )}
-                            <span
-                              className={`jarvis-hint${
-                                autoStatus[steg.nummer]?.melding ? ' jarvis-feiltekst' : ''
-                              }`}
-                            >
-                              {autoStatus[steg.nummer]
-                                ? `${BRO_TILSTAND_TEKST[autoStatus[steg.nummer].tilstand]}${
-                                    autoStatus[steg.nummer].tegn
-                                      ? ` (${autoStatus[steg.nummer].tegn} tegn)`
-                                      : ''
-                                  }${
-                                    autoStatus[steg.nummer].melding
-                                      ? `: ${autoStatus[steg.nummer].melding}`
-                                      : ''
-                                  }`
-                                : stInfo.hint}
-                            </span>
+                            {(autoStatus[steg.nummer] || stInfo.hint) && (
+                              <span
+                                className={`jarvis-hint${
+                                  autoStatus[steg.nummer]?.melding ? ' jarvis-feiltekst' : ''
+                                }`}
+                              >
+                                {autoStatus[steg.nummer]
+                                  ? `${BRO_TILSTAND_TEKST[autoStatus[steg.nummer].tilstand]}${
+                                      autoStatus[steg.nummer].tegn
+                                        ? ` (${autoStatus[steg.nummer].tegn} tegn)`
+                                        : ''
+                                    }${
+                                      autoStatus[steg.nummer].melding
+                                        ? `: ${autoStatus[steg.nummer].melding}`
+                                        : ''
+                                    }`
+                                  : stInfo.hint}
+                              </span>
+                            )}
                           </div>
                         </td>
                         <td>
                           {bygg ? (
-                            <div className="jarvis-status-pill">
+                            bygg.maling.overskredet ? (
                               <span
-                                className={`jarvis-badge ${
-                                  bygg.maling.overskredet ? 'danger' : ''
-                                }`}
+                                className="jarvis-badge danger"
+                                title={`${bygg.maling.tegn} tegn · ${bygg.maling.ord} ord`}
                               >
                                 ~{bygg.maling.estimerteTokens} / {bygg.maling.grense} tok
                               </span>
-                              <span className="jarvis-hint">
-                                {bygg.maling.tegn} tegn · {bygg.maling.ord} ord
+                            ) : (
+                              <span
+                                className="jarvis-hint jarvis-steg-storrelse"
+                                title={`${bygg.maling.tegn} tegn · grense ${bygg.maling.grense} tok`}
+                              >
+                                ~{bygg.maling.estimerteTokens} tok · {bygg.maling.ord} ord
                               </span>
-                            </div>
+                            )
                           ) : (
                             '—'
                           )}
@@ -1735,7 +1754,7 @@ export default function App() {
                                 title="Sender prompten til tjenesten i en ny fane og henter svaret automatisk"
                               >
                                 <Zap size={13} />
-                                {autoStatus[steg.nummer]?.tilstand === 'feil' ? 'Prøv igjen' : 'Send automatisk'}
+                                {autoStatus[steg.nummer]?.tilstand === 'feil' ? 'Prøv igjen' : 'Send'}
                               </button>
                             )}
                             {url && (!utvidelse || !broFor(tjeneste)) && (

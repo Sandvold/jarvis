@@ -195,6 +195,10 @@
 :root:not([data-theme='light']) .jarvis-btn.primary:hover:not(:disabled) {
   box-shadow: 0 0 30px rgba(34, 211, 238, 0.75);
 }
+:root:not([data-theme='light']) .jarvis-btn.jarvis-chip {
+  background: rgba(8, 16, 30, 0.45);
+  border-color: rgba(56, 189, 248, 0.22);
+}
 
 /* ---------- Merker ---------- */
 :root:not([data-theme='light']) .jarvis-badge {
