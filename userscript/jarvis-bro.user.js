@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Jarvis-bro
 // @namespace    https://sandvold.github.io/jarvis/
-// @version      1.0.9
+// @version      1.0.10
 // @description  Lar Jarvis (sandvold.github.io/jarvis) sende prompter til Claude, Gemini, ChatGPT og Antigravity i dine vanlige innloggede faner, vente på svaret og hente det tilbake. Ingen API, ingen nøkler.
 // @match        https://sandvold.github.io/jarvis/*
 // @match        https://claude.ai/*
@@ -23,7 +23,7 @@
 (function () {
   'use strict';
 
-  const VERSJON = '1.0.9';
+  const VERSJON = '1.0.10';
 
   /** Hvilke nettsteder hver tjeneste hører til. Jarvis får aldri åpne andre adresser. */
   const TILLATTE = {
@@ -68,6 +68,7 @@
       ],
       stopp: ['button[aria-label="Stop response"]', 'button[aria-label*="Stop"]'],
       svar: ['.font-claude-response', '.font-claude-message', '[data-is-streaming]'],
+      renskVerktoy: true,
       pagar: (el) => {
         const h = el.closest('[data-is-streaming]') || el.querySelector('[data-is-streaming]');
         return h ? h.getAttribute('data-is-streaming') === 'true' : false;
@@ -286,7 +287,7 @@
           GM_setValue('jarvis:status:' + OPPDRAG_ID, {
             tilstand: 'feil',
             t: Date.now(),
-            melding: 'Skriptet kjørte ikke inne i Antigravity-iframen (' + RAMMEVERT + '). Er skriptet oppdatert til 1.0.9?',
+            melding: 'Skriptet kjørte ikke inne i Antigravity-iframen (' + RAMMEVERT + '). Er skriptet oppdatert til 1.0.10?',
           });
         }
       });
@@ -351,7 +352,7 @@
           const kandidater = svarKandidater(S, ctx, skrevetI);
           const el = kandidater[kandidater.length - 1] || null;
           const rå = el ? htmlTilMarkdown(el) : '';
-          const tekst = S.etterPrompt ? renskUI(rå) : rå;
+          const tekst = S.etterPrompt ? renskUI(rå) : S.renskVerktoy ? renskVerktoylogg(rå) : rå;
           const endringsNokkel = S.etterPrompt && el ? normalisert(el.textContent) : tekst;
           const stopper = Boolean(finnStopp(S));
           if (stopper) sattStopp = true;
@@ -704,6 +705,27 @@
   // ---------------------------------------------------------------------------------------------
   // HTML til markdown, slik at «## Kjernen» og lister overlever
   // ---------------------------------------------------------------------------------------------
+  // Claude kan ha med rå verktøylinjer øverst («Used Add repo», «Added task …»). Fjernes bare som en sammenhengende
+  // blokk helt i toppen, og bare når det er minst to slike linjer, så vanlige svar ikke berøres.
+  function renskVerktoylogg(tekst) {
+    const VERKTOY = /^(used|added|ran|read|searched|fetched|created|edited|loaded|called|wrote|updated|listed|opened|checked|looked up)\b.{0,90}$/i;
+    const linjer = tekst.split('\n');
+    let i = 0;
+    let antall = 0;
+    while (i < linjer.length) {
+      const l = linjer[i].trim().replace(/(…|\.{3})$/, '');
+      if (l === '') {
+        i += 1;
+      } else if (VERKTOY.test(l) && !/[.!?:]$/.test(l)) {
+        antall += 1;
+        i += 1;
+      } else {
+        break;
+      }
+    }
+    return antall >= 2 ? linjer.slice(i).join('\n').replace(/^\s+/, '') : tekst;
+  }
+
   function htmlTilMarkdown(rot) {
     const SKJUL = new Set(['SCRIPT', 'STYLE', 'BUTTON', 'SVG', 'NAV', 'NOSCRIPT', 'TEXTAREA', 'INPUT']);
 
@@ -830,7 +852,7 @@
   // Gjør funksjonen tilgjengelig for test (påvirker ikke vanlig bruk)
   try {
     Object.defineProperty(window, '__jarvisBroTest', {
-      value: { htmlTilMarkdown, VERSJON },
+      value: { htmlTilMarkdown, renskVerktoylogg, VERSJON },
       enumerable: false,
     });
   } catch {

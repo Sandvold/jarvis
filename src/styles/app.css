@@ -765,3 +765,36 @@ textarea {
 .jarvis-steg-details[open] .jarvis-steg-toggle .tekst-lukket {
   display: none;
 }
+
+/* Modusvalg som knapper */
+.jarvis-modusvalg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.jarvis-modusknapp {
+  flex: 1 1 0;
+  min-width: 140px;
+  padding: 10px 14px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--j-text-muted);
+  background: var(--j-bg-card);
+  border: 1px solid var(--j-border);
+  border-radius: var(--j-radius-sm);
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s, color 0.15s;
+}
+.jarvis-modusknapp:hover {
+  border-color: var(--j-accent);
+  color: var(--j-text);
+}
+.jarvis-modusknapp.valgt {
+  color: var(--j-text);
+  border-color: var(--j-accent);
+  background: var(--j-accent-soft);
+  box-shadow: 0 0 0 1px var(--j-accent) inset;
+}
+:root:not([data-theme='light']) .jarvis-modusknapp.valgt {
+  box-shadow: 0 0 0 1px var(--j-accent) inset, 0 0 18px rgba(34, 211, 238, 0.3);
+}

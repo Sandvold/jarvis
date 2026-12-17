@@ -724,3 +724,21 @@ describe('status.md som seksjoner, linjediff og oppfølging', () => {
     });
   });
 });
+
+describe('modus og varsel', () => {
+  it('kortModusNavn fjerner parentesen sist i navnet', async () => {
+    const { kortModusNavn } = await import('./modusNavn');
+    expect(kortModusNavn('Kontroll / programmering (sekvensiell)')).toBe('Kontroll / programmering');
+    expect(kortModusNavn('Idémyldring (parallell)')).toBe('Idémyldring');
+    expect(kortModusNavn('Egen')).toBe('Egen');
+  });
+
+  it('lagTittel viser fremdrift, feil og ferdig', async () => {
+    const { lagTittel } = await import('../varsel');
+    const base = { kjedeAktiv: false, harFeil: false, ferdige: 0, totalt: 4, ferdig: false };
+    expect(lagTittel({ ...base, kjedeAktiv: true, ferdige: 2 })).toBe('⏳ 2/4 · Jarvis');
+    expect(lagTittel({ ...base, harFeil: true })).toBe('⚠ Stoppet · Jarvis');
+    expect(lagTittel({ ...base, ferdig: true, ferdige: 4 })).toBe('✓ Ferdig · Jarvis');
+    expect(lagTittel(base)).toBe('Jarvis');
+  });
+});

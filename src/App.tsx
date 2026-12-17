@@ -18,6 +18,8 @@ import {
   Square,
   Sun,
   Trash2,
+  Volume2,
+  VolumeX,
   Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -46,6 +48,8 @@ import { utenDuplikater } from './core/repoListe';
 import { lagNyStatusTekst } from './core/statusMal';
 import { parseEnighetOgUenighet, parseKjernen } from './core/kjernenParser';
 import { StatusLinje } from './StatusLinje';
+import { kortModusNavn } from './core/modusNavn';
+import { LS_LYD, lesLydPa, useKjedeVarsel } from './varsel';
 import { byggPrompt, type KuttValg } from './core/promptBuilder';
 import { OPPFOLGING_KNAPPER, SPORSMAL_MALER } from './core/sporsmalMaler';
 import {
@@ -902,6 +906,19 @@ export default function App() {
   // Siste steg med svar (sist oppdatert): låst øverst i svarkolonnen. Eldre steg ligger under.
   const ordnet = useMemo(() => ordneSvarSteg(stegListe), [stegListe]);
   const sisteSvarNr = ordnet.siste?.nummer ?? null;
+  const [lydPa, setLydPa] = useState(lesLydPa);
+  const aktiveSteg = stegListe.filter((st) => st.kjorer !== 'av');
+  const alleFerdige = aktiveSteg.length > 0 && aktiveSteg.every((st) => Boolean(st.svar));
+  const endeligNr = alleFerdige ? aktiveSteg[aktiveSteg.length - 1].nummer : null;
+  const kjedeHarFeil = Object.values(autoStatus).some((a) => a.tilstand === 'feil');
+  useKjedeVarsel({
+    kjedeAktiv,
+    harFeil: kjedeHarFeil,
+    ferdige: aktiveSteg.filter((st) => Boolean(st.svar)).length,
+    totalt: aktiveSteg.length,
+    ferdig: alleFerdige,
+    lydPa,
+  });
   const sisteSvarTid = ordnet.siste?.tidspunktSvar ?? null;
 
   useEffect(() => {
@@ -990,6 +1007,7 @@ export default function App() {
     const erSiste = steg.nummer === sisteSvarNr;
     const utvidet = utvidedeKort[steg.nummer] ?? erSiste;
     const erSyntese = steg.rolle === 'syntese';
+    const erEndelig = steg.nummer === endeligNr;
     return (
       <article
         key={steg.nummer}
@@ -1008,6 +1026,7 @@ export default function App() {
               {config?.roller?.[steg.rolle]?.navn ?? steg.rolle})
             </span>
           </div>
+          {erEndelig && <span className="jarvis-badge ok">Endelig svar</span>}
           {steg.tidligereVersjoner && steg.tidligereVersjoner.length > 0 && (
             <span className="jarvis-badge">
               {steg.tidligereVersjoner.length} arkivert
@@ -1030,6 +1049,34 @@ export default function App() {
                   Kjernen:
                 </strong>
                 <div>{steg.kjernen}</div>
+              </div>
+            )}
+
+            {erEndelig && (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="jarvis-btn sm primary"
+                  disabled={!steg.kjernen}
+                  onClick={() => {
+                    void navigator.clipboard.writeText(steg.kjernen ?? '');
+                    setInfoMelding('Kjernen kopiert til utklippstavlen.');
+                  }}
+                >
+                  <ClipboardCopy size={13} />
+                  Kopier kjernen
+                </button>
+                <button
+                  type="button"
+                  className="jarvis-btn sm"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(steg.svar ?? '');
+                    setInfoMelding('Hele svaret kopiert til utklippstavlen.');
+                  }}
+                >
+                  <ClipboardCopy size={13} />
+                  Kopier hele svaret
+                </button>
               </div>
             )}
 
@@ -1282,6 +1329,23 @@ export default function App() {
               <button
                 type="button"
                 className="jarvis-btn"
+                onClick={() => {
+                  const ny = !lydPa;
+                  setLydPa(ny);
+                  try {
+                    localStorage.setItem(LS_LYD, ny ? 'pa' : 'av');
+                  } catch {
+                    /* ignorer */
+                  }
+                }}
+                aria-pressed={lydPa}
+              >
+                {lydPa ? <Volume2 size={15} /> : <VolumeX size={15} />}
+                Lyd ved ferdig: {lydPa ? 'på' : 'av'}
+              </button>
+              <button
+                type="button"
+                className="jarvis-btn"
                 onClick={() => void lastPaNytt()}
                 disabled={laster}
                 title="Henter config, maler og status.md på nytt fra GitHub"
@@ -1398,25 +1462,27 @@ export default function App() {
                 </select>
               </div>
 
-              <div className="jarvis-field">
-                <label htmlFor="modus-velger">Modus</label>
-                <select
-                  id="modus-velger"
-                  className="jarvis-select"
-                  value={modusId}
-                  onChange={(e) => byttModus(e.target.value)}
-                >
-                  {config.moduser.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.navn}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
             </div>
             <p className="jarvis-hint jarvis-statusversjon">status.md: {statusMd?.versjonId ?? '—'}</p>
 
+            <div className="jarvis-field" style={{ marginBottom: 10 }}>
+              <label id="modus-etikett">Modus</label>
+              <div className="jarvis-modusvalg" role="radiogroup" aria-labelledby="modus-etikett">
+                {config.moduser.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={m.id === modusId}
+                    className={'jarvis-modusknapp' + (m.id === modusId ? ' valgt' : '')}
+                    title={m.navn}
+                    onClick={() => byttModus(m.id)}
+                  >
+                    {kortModusNavn(m.navn)}
+                  </button>
+                ))}
+              </div>
+            </div>
             <div className="jarvis-field" style={{ marginBottom: 12 }}>
               <label htmlFor="sporsmal-felt">Spørsmål / oppgave</label>
               <textarea
@@ -2152,7 +2218,7 @@ export default function App() {
         broVersjon={utvidelse?.versjon ?? broSett}
         kjedeAktiv={kjedeAktiv}
         modus={aktivModus?.navn ?? '–'}
-        harFeil={Object.values(autoStatus).some((a) => a.tilstand === 'feil')}
+        harFeil={kjedeHarFeil}
       />
     </div>
   );
